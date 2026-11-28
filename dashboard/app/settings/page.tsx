@@ -97,15 +97,15 @@ export default function SettingsPage() {
         </section>
       )}
 
-      <h2>Приложение</h2>
+      <h2>Приложение SBRezat</h2>
       <p>
         Приложение делает всё на этой странице само: выпускает токены, подключает Claude Code и Codex и раз в 15 минут
         отправляет сессии. После установки достаточно войти в него тем же email и паролем.
       </p>
       <p>
-        <a href="/downloads/SecondBrain-Setup.exe" download>Скачать для Windows</a>
+        <a href="/downloads/SBRezat-Setup.exe" download>Скачать для Windows</a>
         {" · "}
-        <a href="/downloads/SecondBrain.dmg" download>Скачать для macOS</a>
+        <a href="/downloads/SBRezat.dmg" download>Скачать для macOS</a>
       </p>
       <p className="muted small">
         Сборки не подписаны. Windows при первом запуске покажет «Неизвестный издатель»: нажмите «Подробнее», затем

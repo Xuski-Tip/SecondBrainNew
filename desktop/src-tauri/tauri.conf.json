@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "Second Brain",
+  "productName": "SBRezat",
   "version": "0.1.0",
   "identifier": "app.secondbrain.desktop",
   "build": {

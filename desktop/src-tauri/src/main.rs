@@ -120,7 +120,7 @@ fn show_main(app: &AppHandle) {
         return;
     }
     let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("Второй мозг")
+        .title("SBRezat")
         .inner_size(460.0, 660.0)
         .resizable(false)
         .build();
@@ -136,7 +136,7 @@ fn open_dashboard_window(app: &AppHandle) {
     let session = app.state::<AppState>().pending_session.lock().unwrap().take();
     let Ok(url) = api::dashboard_url(session.as_ref()).parse() else { return };
     let _ = WebviewWindowBuilder::new(app, "dashboard", WebviewUrl::External(url))
-        .title("Второй мозг")
+        .title("SBRezat")
         .inner_size(1280.0, 860.0)
         .min_inner_size(720.0, 520.0)
         .build();
@@ -267,7 +267,7 @@ fn sign_out(app: AppHandle, state: State<'_, AppState>) -> Status {
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
-    let status = MenuItem::with_id(app, "status", "Второй мозг", false, None::<&str>)?;
+    let status = MenuItem::with_id(app, "status", "SBRezat", false, None::<&str>)?;
     let sync = MenuItem::with_id(app, "sync", "Синхронизировать сейчас", true, None::<&str>)?;
     let dashboard = MenuItem::with_id(app, "dashboard", "Открыть базу", true, None::<&str>)?;
     let window = MenuItem::with_id(app, "window", "Настройки приложения", true, None::<&str>)?;
@@ -282,7 +282,7 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     *state.sync_item.lock().unwrap() = Some(sync);
 
     let mut tray = TrayIconBuilder::with_id("main")
-        .tooltip("Второй мозг")
+        .tooltip("SBRezat")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {

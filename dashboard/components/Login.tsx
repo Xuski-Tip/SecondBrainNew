@@ -61,10 +61,10 @@ export default function Login() {
         <p className={message?.error ? "note error" : "note"} role="status">{message?.text}</p>
       </form>
       <p className="muted small" style={{ marginTop: 16 }}>
-        Удобнее через приложение: оно само подключает Claude Code и Codex и отправляет сессии.{" "}
-        <a href="/downloads/SecondBrain-Setup.exe" download>Скачать для Windows</a>
+        Удобнее через приложение SBRezat: оно само подключает Claude Code и Codex и отправляет сессии.{" "}
+        <a href="/downloads/SBRezat-Setup.exe" download>Скачать для Windows</a>
         {" · "}
-        <a href="/downloads/SecondBrain.dmg" download>для macOS</a>
+        <a href="/downloads/SBRezat.dmg" download>для macOS</a>
       </p>
     </main>
   );
