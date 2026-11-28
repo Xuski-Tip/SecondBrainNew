@@ -60,6 +60,12 @@ export default function Login() {
         <button type="button" className="quiet" disabled={busy} onClick={sendLink}>Войти по ссылке из письма</button>
         <p className={message?.error ? "note error" : "note"} role="status">{message?.text}</p>
       </form>
+      <p className="muted small" style={{ marginTop: 16 }}>
+        Удобнее через приложение: оно само подключает Claude Code и Codex и отправляет сессии.{" "}
+        <a href="/downloads/SecondBrain-Setup.exe" download>Скачать для Windows</a>
+        {" · "}
+        <a href="/downloads/SecondBrain.dmg" download>для macOS</a>
+      </p>
     </main>
   );
 }
