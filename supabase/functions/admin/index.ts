@@ -12,7 +12,7 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 
 const ROLES = ["reader", "editor", "admin"];
-// «Инвестор» — не роль в общей базе, а отдельный уровень: только назначенные проекты и только пересказ.
+// «Инвестор» — не роль в общей базе, а отдельный уровень: только назначенные проекты, но по ним всё.
 const INVESTOR = "investor";
 const TABS = ["overview", "graph", "projects", "records", "new"];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

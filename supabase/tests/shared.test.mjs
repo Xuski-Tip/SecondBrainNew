@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { maskSecrets as collectorMask } from "../../collector/second-brain-collector.mjs";
-import { INVESTOR_TOOLS, METADATA_PATH, mcpUrl, resourceMetadata, toolsFor, wwwAuthenticate } from "../functions/_shared/access.ts";
+import {
+  INVESTOR_INSTRUCTIONS, INVESTOR_TOOLS, METADATA_PATH, mcpUrl, RECORD_PART_MAX, recordPart, resourceMetadata, toolsFor,
+  wwwAuthenticate,
+} from "../functions/_shared/access.ts";
 import { excerpt, parseCard } from "../functions/_shared/card.ts";
 import { fileName, safeName, toMarkdown } from "../functions/_shared/markdown.ts";
 import { MASK, chunkText, maskSecrets } from "../functions/_shared/text.ts";
@@ -159,12 +162,32 @@ describe("доступ инвестора и вход коннектора", () 
   const tools = ["list_projects", "project_context", "list_knowledge", "list_spaces", "search", "save_note", "get_document", "list_documents"]
     .map((name) => ({ name }));
 
-  it("инвестору не выдаются поиск по тексту, полный текст и запись", () => {
+  it("инвестор читает пересказ и записи, но не ищет по всей базе и не пишет", () => {
     const names = toolsFor(tools, true).map((tool) => tool.name);
-    assert.deepEqual(names, ["list_projects", "project_context", "list_knowledge"]);
-    for (const closed of ["search", "get_document", "save_note", "list_documents", "list_spaces"]) {
+    assert.deepEqual(names, ["list_projects", "project_context", "list_knowledge", "get_document", "list_documents"]);
+    for (const closed of ["search", "save_note", "list_spaces"]) {
       assert.equal(INVESTOR_TOOLS.includes(closed), false, closed);
     }
+    assert.match(INVESTOR_INSTRUCTIONS, /get_document/);
+  });
+
+  it("длинная запись отдаётся частями, которые складываются обратно без потерь", () => {
+    const text = "абвгд".repeat(30_000);
+    let offset = 0;
+    let joined = "";
+    let parts = 0;
+    while (offset !== null) {
+      const part = recordPart(text, offset, 40_000);
+      assert.equal(part.content_chars_total, text.length);
+      joined += part.content;
+      offset = part.next_offset;
+      parts += 1;
+    }
+    assert.equal(parts, 4);
+    assert.equal(joined, text);
+    assert.deepEqual(recordPart("коротко", 0, 20_000), { content: "коротко", content_chars_total: 7, next_offset: null });
+    assert.deepEqual(recordPart("коротко", 999, 20_000), { content: "", content_chars_total: 7, next_offset: null });
+    assert.equal(recordPart(text, 0, 10_000_000).content.length, RECORD_PART_MAX);
   });
 
   it("участнику команды доступны все инструменты", () => {

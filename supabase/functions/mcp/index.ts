@@ -5,7 +5,10 @@
 // JWT-проверка Supabase на уровне платформы отключена, потому что функция проверяет токен сама.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { INVESTOR_INSTRUCTIONS, METADATA_PATH, resourceMetadata, toolsFor, wwwAuthenticate } from "../_shared/access.ts";
+import {
+  INVESTOR_INSTRUCTIONS, METADATA_PATH, RECORD_PART_CHARS, RECORD_PART_MAX, recordPart, resourceMetadata, toolsFor,
+  wwwAuthenticate,
+} from "../_shared/access.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -281,7 +284,45 @@ const TOOLS = [
   },
 ];
 
-// Инструменты инвестора: те же названия, но данные только по назначенным проектам и без полного текста.
+// Инвестору список записей описывается иначе: у него нет хранилищ, зато есть отбор по проекту.
+type Tool = { name: string; description: string; inputSchema: Record<string, unknown> };
+const INVESTOR_TOOL_OVERRIDES: Record<string, Tool> = {
+  list_documents: {
+    name: "list_documents",
+    description: "Записи назначенных проектов, сначала свежие: id, заголовок, проект, пересказ, дата. Полный текст — через get_document.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: PROJECT_PROP,
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "По умолчанию 30." },
+      },
+      additionalProperties: false,
+    },
+  },
+  get_document: {
+    name: "get_document",
+    description: "Текст записи по id из list_documents. Длинная запись приходит частями: в ответе есть общий размер " +
+      "content_chars_total и next_offset для следующей части (null, если это конец).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document_id: { type: "string", description: "UUID записи." },
+        offset: { type: "integer", minimum: 0, description: "С какого знака читать (по умолчанию 0)." },
+        max_chars: { type: "integer", minimum: 1, maximum: RECORD_PART_MAX, description: `Размер части (по умолчанию ${RECORD_PART_CHARS}).` },
+      },
+      required: ["document_id"],
+      additionalProperties: false,
+    },
+  },
+};
+
+function toolList(investor: boolean): Tool[] {
+  const tools: Tool[] = toolsFor(TOOLS, investor);
+  return investor ? tools.map((tool) => INVESTOR_TOOL_OVERRIDES[tool.name] ?? tool) : tools;
+}
+
+// Инструменты инвестора: те же названия, но данные только по назначенным проектам.
+// Границу проектов держат функции базы investor_*, а не этот код.
 async function callInvestorTool(userId: string, name: string, args: Record<string, unknown>): Promise<unknown> {
   switch (name) {
     case "list_projects":
@@ -306,6 +347,27 @@ async function callInvestorTool(userId: string, name: string, args: Record<strin
         p_query: str(args, "query", MAX_QUERY_CHARS, false),
         p_limit: int(args, "limit", 30, 100),
       });
+    }
+
+    case "list_documents":
+      return await rpc("investor_list_documents", {
+        p_user_id: userId,
+        p_project: str(args, "project", 200, false),
+        p_limit: int(args, "limit", 30, 100),
+      });
+
+    case "get_document": {
+      const offset = args.offset ?? 0;
+      if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
+        throw new ToolError('Параметр "offset" должен быть целым числом от нуля.');
+      }
+      const size = int(args, "max_chars", RECORD_PART_CHARS, RECORD_PART_MAX);
+      const rows = await rpc<({ content: string } & Record<string, unknown>)[]>("investor_get_document", {
+        p_user_id: userId,
+        p_document_id: uuid(args, "document_id", true),
+      });
+      if (!rows || rows.length === 0) throw new ToolError("document not found");
+      return { ...rows[0], ...recordPart(rows[0].content ?? "", offset, size) };
     }
 
     default:
@@ -463,7 +525,7 @@ Deno.serve(async (req: Request) => {
       return rpcResult(id, {
         protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: "second-brain", version: "1.3.0" },
+        serverInfo: { name: "second-brain", version: "1.4.0" },
         instructions: investor ? INVESTOR_INSTRUCTIONS :
           "Второй мозг команды: записи сессий Claude Code и Codex по всем проектам, заметки и документы. " +
           "В начале работы над проектом вызови project_context, чтобы узнать прошлые решения и открытые задачи. " +
@@ -476,7 +538,7 @@ Deno.serve(async (req: Request) => {
       return rpcResult(id, {});
 
     case "tools/list":
-      return rpcResult(id, { tools: toolsFor(TOOLS, investor) });
+      return rpcResult(id, { tools: toolList(investor) });
 
     case "tools/call": {
       const name = typeof params.name === "string" ? params.name : "";
