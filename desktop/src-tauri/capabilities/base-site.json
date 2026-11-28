@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "base-site",
+  "description": "Сайт базы, открытый в окне приложения: показывает состояние устройства, запускает синхронизацию, меняет автозапуск и выполняет выход. Вход и всё остальное ему недоступны.",
+  "local": false,
+  "remote": { "urls": ["https://second-brain-tau-three.vercel.app/*"] },
+  "windows": ["main"],
+  "permissions": ["allow-get-status", "allow-sync-now", "allow-set-autostart", "allow-sign-out"]
+}

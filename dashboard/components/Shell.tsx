@@ -5,7 +5,9 @@ import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
 import { type Access, AccessContext, TABS, tabOf } from "@/lib/access";
+import { desktopInvoke } from "@/lib/desktop";
 import { SHARED_SPACE_ID, supabase } from "@/lib/supabase";
+import DeviceBar from "./DeviceBar";
 import Login from "./Login";
 
 export default function Shell({ children }: { children: ReactNode }) {
@@ -46,6 +48,16 @@ export default function Shell({ children }: { children: ReactNode }) {
   if (session === undefined) return null;
   if (session === null) return <Login />;
   if (!access) return null;
+
+  async function signOut() {
+    const invoke = desktopInvoke();
+    // В приложении выход отключает и само устройство, поэтому сначала спрашиваем.
+    const question = "Выйти из учётной записи? Сессии с этого компьютера перестанут отправляться, а Claude Code и Codex потеряют доступ к базе.";
+    if (invoke && !window.confirm(question)) return;
+    await supabase.auth.signOut();
+    // Приложение убирает свои токены и возвращает окно на форму входа.
+    if (invoke) await invoke("sign_out").catch(() => undefined);
+  }
 
   function search(event: FormEvent) {
     event.preventDefault();
@@ -91,9 +103,10 @@ export default function Shell({ children }: { children: ReactNode }) {
               </Link>
             ))}
           </nav>
+          <DeviceBar />
           <div className="side-foot">
             <span className="muted small ellipsis" title={session.user.email ?? ""}>{session.user.email}</span>
-            <button type="button" className="quiet" onClick={() => supabase.auth.signOut()}>Выйти</button>
+            <button type="button" className="quiet" onClick={signOut}>Выйти</button>
           </div>
         </aside>
         <main className="main">

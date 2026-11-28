@@ -7,9 +7,9 @@
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <main id="login" hidden>
+  <main id="login">
     <h1>SBRezat</h1>
-    <p class="muted">Войдите один раз. Приложение само подключит Claude Code и Codex к общей базе и начнёт отправлять в неё ваши сессии.</p>
+    <p class="muted">Войдите один раз. Приложение само подключит Claude Code и Codex к общей базе, начнёт отправлять в неё ваши сессии и откроет базу в этом окне.</p>
     <form id="login-form" class="sheet">
       <label>Email
         <input id="email" type="email" autocomplete="username" required>
@@ -21,39 +21,6 @@
       <p class="note" id="login-note" role="status"></p>
     </form>
     <p class="muted small">Учётную запись выдаёт администратор. Отправляются сессии всех проектов; ключи и пароли из них вырезаются до отправки.</p>
-  </main>
-
-  <main id="home" hidden>
-    <h1>SBRezat</h1>
-    <p class="muted" id="who"></p>
-
-    <section class="sheet">
-      <div class="figure" id="sessions">0</div>
-      <p class="muted" id="last-sync">Синхронизаций ещё не было</p>
-      <div class="line">
-        <button class="primary" id="sync">Синхронизировать сейчас</button>
-        <button id="dashboard">Открыть базу</button>
-      </div>
-      <p class="note" id="sync-note" role="status"></p>
-    </section>
-
-    <section class="plain">
-      <h2>Агенты</h2>
-      <ul class="rows">
-        <li><span>Claude Code</span><span id="claude" class="muted"></span></li>
-        <li><span>Codex</span><span id="codex" class="muted"></span></li>
-      </ul>
-      <p class="muted small">Уже открытые сессии агентов увидят базу после перезапуска.</p>
-    </section>
-
-    <section class="plain">
-      <label class="check">
-        <input type="checkbox" id="autostart">
-        Запускать вместе с системой
-      </label>
-      <p class="muted small">Окно можно закрыть: приложение останется в значке рядом с часами и продолжит отправлять сессии каждые 15 минут.</p>
-      <button class="quiet danger" id="sign-out">Выйти из учётной записи</button>
-    </section>
   </main>
 
   <script src="app.js"></script>

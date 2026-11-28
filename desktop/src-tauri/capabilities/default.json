@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Окно приложения со своим интерфейсом. Окно с сайтом базы сюда не входит и к командам приложения доступа не имеет.",
+  "description": "Встроенная страница входа: узнаёт состояние и выполняет вход.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "allow-get-status", "allow-sign-in"]
 }

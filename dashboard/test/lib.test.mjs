@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { TABS, tabOf } from "../lib/access.ts";
+import { agentText, desktopInvoke, syncMessage } from "../lib/desktop.ts";
 import { ago, plural, sourceColor, sourceLabel } from "../lib/format.ts";
 
 describe("сборщик на сайте", () => {
@@ -65,5 +66,33 @@ describe("tabOf", () => {
 
   it("список скрываемых разделов совпадает с тем, что принимает сервер", () => {
     assert.deepEqual(TABS.map((tab) => tab.key), ["overview", "graph", "projects", "records", "new"]);
+  });
+});
+
+describe("связь сайта с приложением", () => {
+  it("в обычном браузере приложения нет", () => {
+    assert.equal(desktopInvoke(undefined), null);
+    assert.equal(desktopInvoke({}), null);
+  });
+
+  it("находит приложение по любому из двух его входов", () => {
+    const invoke = async () => null;
+    assert.equal(desktopInvoke({ __TAURI__: { core: { invoke } } }), invoke);
+    assert.equal(desktopInvoke({ __TAURI_INTERNALS__: { invoke } }), invoke);
+  });
+
+  it("объясняет итог синхронизации", () => {
+    const stats = { sent: 0, failed: 0, masked: 0, stopped: null };
+    assert.deepEqual(syncMessage(null), { text: "Синхронизация уже идёт.", error: false });
+    assert.deepEqual(syncMessage(stats), { text: "Новых сессий нет.", error: false });
+    assert.deepEqual(syncMessage({ ...stats, sent: 3, masked: 2 }), { text: "Отправлено: 3. Скрыто секретов: 2.", error: false });
+    assert.equal(syncMessage({ ...stats, sent: 1, failed: 2 }).error, true);
+    assert.deepEqual(syncMessage({ ...stats, sent: 5, stopped: "Токен отозван." }), { text: "Токен отозван.", error: true });
+  });
+
+  it("называет состояние агента словами", () => {
+    assert.equal(agentText("connected"), "подключён");
+    assert.equal(agentText(""), "не подключён");
+    assert.equal(agentText("что-то новое"), "что-то новое");
   });
 });

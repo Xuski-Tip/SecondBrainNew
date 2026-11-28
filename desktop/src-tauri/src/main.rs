@@ -13,10 +13,16 @@ use std::sync::Mutex;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WebviewUrl, WebviewWindowBuilder, Wry};
+use tauri::{AppHandle, Manager, RunEvent, State, Url, WebviewUrl, WebviewWindowBuilder, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
 const SYNC_EVERY: Duration = Duration::from_secs(15 * 60);
+
+/// Адрес встроенной страницы входа: на Windows встроенные страницы отдаются по http, на остальных системах по своей схеме.
+#[cfg(windows)]
+const LOGIN_PAGE: &str = "http://tauri.localhost/index.html";
+#[cfg(not(windows))]
+const LOGIN_PAGE: &str = "tauri://localhost/index.html";
 
 #[derive(Default)]
 struct AppState {
@@ -90,19 +96,18 @@ fn refresh_tray(app: &AppHandle) {
     };
 }
 
-/// Отправляет новые сессии. Второй запуск одновременно с первым ничего не делает.
-fn run_sync(app: &AppHandle) {
+/// Отправляет новые сессии. Возвращает `None`, если вход не выполнен или отправка уже идёт.
+fn run_sync(app: &AppHandle) -> Option<SyncStats> {
     let state = app.state::<AppState>();
-    let (Some(token), Some(paths)) = (store::load_secret(store::COLLECTOR_TOKEN), Paths::for_user()) else { return };
+    let (Some(token), Some(paths)) = (store::load_secret(store::COLLECTOR_TOKEN), Paths::for_user()) else { return None };
     if state.syncing.swap(true, Ordering::SeqCst) {
-        return;
+        return None;
     }
     refresh_tray(app);
-    let _ = app.emit("sync-started", ());
-    let stats: SyncStats = sync::run(&paths, &token);
+    let stats = sync::run(&paths, &token);
     state.syncing.store(false, Ordering::SeqCst);
     refresh_tray(app);
-    let _ = app.emit("sync-finished", &stats);
+    Some(stats)
 }
 
 fn sync_in_background(app: &AppHandle) {
@@ -110,7 +115,18 @@ fn sync_in_background(app: &AppHandle) {
     std::thread::spawn(move || run_sync(&app));
 }
 
-/// Окно настроек создаётся по требованию и уничтожается при закрытии: пока оно закрыто,
+/// Окно приложения ходит только по своим страницам и по сайту базы: чужой сайт в нём не откроется.
+fn allowed_navigation(url: &Url) -> bool {
+    match url.scheme() {
+        "tauri" | "about" => true,
+        "http" | "https" if url.host_str() == Some("tauri.localhost") => true,
+        "https" => Url::parse(api::SITE_URL).is_ok_and(|site| site.origin() == url.origin()),
+        _ => false,
+    }
+}
+
+/// Единственное окно. Пока вход не выполнен, в нём форма входа; после входа — сайт базы целиком.
+/// Окно создаётся по требованию и уничтожается при закрытии: пока оно закрыто,
 /// встроенный браузерный движок не работает и приложение занимает в памяти только себя.
 fn show_main(app: &AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -119,27 +135,39 @@ fn show_main(app: &AppHandle) {
         let _ = window.set_focus();
         return;
     }
-    let _ = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
-        .title("SBRezat")
-        .inner_size(460.0, 660.0)
-        .resizable(false)
-        .build();
+    // На Windows создание окна прямо из обработчика нажатия или команды подвешивает приложение
+    // (окно остаётся пустым), поэтому окно создаётся из отдельного потока.
+    let app = app.clone();
+    std::thread::spawn(move || {
+        if app.get_webview_window("main").is_some() {
+            return;
+        }
+        let url = if store::load_secret(store::COLLECTOR_TOKEN).is_some() {
+            let session = app.state::<AppState>().pending_session.lock().unwrap().take();
+            match api::dashboard_url(session.as_ref()).parse() {
+                Ok(url) => WebviewUrl::External(url),
+                Err(_) => WebviewUrl::App("index.html".into()),
+            }
+        } else {
+            WebviewUrl::App("index.html".into())
+        };
+        let _ = WebviewWindowBuilder::new(&app, "main", url)
+            .title("SBRezat")
+            .inner_size(1280.0, 860.0)
+            .min_inner_size(720.0, 520.0)
+            .on_navigation(allowed_navigation)
+            .build();
+    });
 }
 
-fn open_dashboard_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window("dashboard") {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-        return;
-    }
+/// После входа то же окно переходит с формы входа на сайт базы. Сессия передаётся сайту один раз,
+/// в той части адреса, которая не уходит на сервер, чтобы не вводить пароль второй раз.
+fn open_base(app: &AppHandle) {
+    let Some(window) = app.get_webview_window("main") else { return show_main(app) };
     let session = app.state::<AppState>().pending_session.lock().unwrap().take();
-    let Ok(url) = api::dashboard_url(session.as_ref()).parse() else { return };
-    let _ = WebviewWindowBuilder::new(app, "dashboard", WebviewUrl::External(url))
-        .title("SBRezat")
-        .inner_size(1280.0, 860.0)
-        .min_inner_size(720.0, 520.0)
-        .build();
+    if let Ok(url) = api::dashboard_url(session.as_ref()).parse() {
+        let _ = window.navigate(url);
+    }
 }
 
 /// Прежний сборщик для командной строки отправлял бы те же сессии второй раз:
@@ -216,7 +244,7 @@ fn get_status(app: AppHandle) -> Status {
 }
 
 #[tauri::command]
-async fn sign_in(app: AppHandle, state: State<'_, AppState>, email: String, password: String) -> Result<Status, String> {
+async fn sign_in(app: AppHandle, state: State<'_, AppState>, email: String, password: String) -> Result<(), String> {
     let email = email.trim().to_string();
     if email.is_empty() || password.is_empty() {
         return Err("Введите email и пароль.".into());
@@ -229,17 +257,16 @@ async fn sign_in(app: AppHandle, state: State<'_, AppState>, email: String, pass
     let _ = app.autolaunch().enable();
     refresh_tray(&app);
     sync_in_background(&app);
-    Ok(status_of(&app))
+    open_base(&app);
+    Ok(())
 }
 
+/// Отправка по кнопке: отвечает, когда отправка закончилась. `None` значит, что она уже шла.
 #[tauri::command]
-fn sync_now(app: AppHandle) {
-    sync_in_background(&app);
-}
-
-#[tauri::command]
-fn open_dashboard(app: AppHandle) {
-    open_dashboard_window(&app);
+async fn sync_now(app: AppHandle) -> Result<Option<SyncStats>, String> {
+    tauri::async_runtime::spawn_blocking(move || run_sync(&app))
+        .await
+        .map_err(|_| "Синхронизация прервалась. Попробуйте ещё раз.".to_string())
 }
 
 #[tauri::command]
@@ -249,7 +276,7 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Status {
 }
 
 #[tauri::command]
-fn sign_out(app: AppHandle, state: State<'_, AppState>) -> Status {
+fn sign_out(app: AppHandle, state: State<'_, AppState>) {
     store::delete_secret(store::COLLECTOR_TOKEN);
     store::delete_secret(store::AGENT_TOKEN);
     *state.pending_session.lock().unwrap() = None;
@@ -259,22 +286,21 @@ fn sign_out(app: AppHandle, state: State<'_, AppState>) -> Status {
     if let Some(paths) = Paths::for_user() {
         store::save_profile(&paths.dir, &store::Profile::default());
     }
-    if let Some(window) = app.get_webview_window("dashboard") {
-        let _ = window.close();
-    }
     refresh_tray(&app);
-    status_of(&app)
+    // Окно возвращается с сайта базы на форму входа.
+    if let (Some(window), Ok(url)) = (app.get_webview_window("main"), LOGIN_PAGE.parse()) {
+        let _ = window.navigate(url);
+    }
 }
 
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let status = MenuItem::with_id(app, "status", "SBRezat", false, None::<&str>)?;
     let sync = MenuItem::with_id(app, "sync", "Синхронизировать сейчас", true, None::<&str>)?;
-    let dashboard = MenuItem::with_id(app, "dashboard", "Открыть базу", true, None::<&str>)?;
-    let window = MenuItem::with_id(app, "window", "Настройки приложения", true, None::<&str>)?;
+    let window = MenuItem::with_id(app, "window", "Открыть SBRezat", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Выйти из приложения", true, None::<&str>)?;
     let menu = Menu::with_items(
         app,
-        &[&status, &PredefinedMenuItem::separator(app)?, &sync, &dashboard, &window, &PredefinedMenuItem::separator(app)?, &quit],
+        &[&status, &PredefinedMenuItem::separator(app)?, &window, &sync, &PredefinedMenuItem::separator(app)?, &quit],
     )?;
 
     let state = app.state::<AppState>();
@@ -287,13 +313,6 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "sync" => sync_in_background(app),
-            "dashboard" => {
-                if store::load_secret(store::COLLECTOR_TOKEN).is_some() {
-                    open_dashboard_window(app)
-                } else {
-                    show_main(app)
-                }
-            }
             "window" => show_main(app),
             "quit" => app.exit(0),
             _ => {}
@@ -316,7 +335,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .manage(AppState::default())
-        .invoke_handler(tauri::generate_handler![get_status, sign_in, sync_now, open_dashboard, set_autostart, sign_out])
+        .invoke_handler(tauri::generate_handler![get_status, sign_in, sync_now, set_autostart, sign_out])
         .setup(|app| {
             let handle = app.handle().clone();
             // При запуске вместе с системой окно не показывается: приложение сидит в значке.
@@ -366,6 +385,19 @@ mod tests {
             codex: String::new(),
             autostart: false,
         }
+    }
+
+    #[test]
+    fn window_opens_only_its_own_pages_and_the_base_site() {
+        let allowed = |address: &str| allowed_navigation(&Url::parse(address).unwrap());
+        assert!(allowed(LOGIN_PAGE));
+        assert!(allowed("tauri://localhost/index.html"));
+        assert!(allowed(api::SITE_URL));
+        assert!(allowed(&format!("{}/records/abc#access_token=x", api::SITE_URL)));
+        assert!(!allowed("https://example.com/"));
+        assert!(!allowed(&format!("{}.example.com/", api::SITE_URL)));
+        assert!(!allowed(&api::SITE_URL.replace("https://", "http://")));
+        assert!(!allowed("file:///C:/Windows/win.ini"));
     }
 
     #[test]
