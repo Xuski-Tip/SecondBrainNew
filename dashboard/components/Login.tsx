@@ -1,6 +1,7 @@
 "use client";
 
-import { type FormEvent, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
+import { desktopInvoke } from "@/lib/desktop";
 import { supabase } from "@/lib/supabase";
 
 function errorText(error: { code?: string; status?: number }): string {
@@ -15,6 +16,9 @@ export default function Login() {
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  // В окне приложения ссылки на его же установщик не нужны.
+  const [inApp, setInApp] = useState(false);
+  useEffect(() => setInApp(desktopInvoke() !== null), []);
 
   async function signIn(event: FormEvent) {
     event.preventDefault();
@@ -60,6 +64,12 @@ export default function Login() {
         <button type="button" className="quiet" disabled={busy} onClick={sendLink}>Войти по ссылке из письма</button>
         <p className={message?.error ? "note error" : "note"} role="status">{message?.text}</p>
       </form>
+      {!inApp && <p className="muted small" style={{ marginTop: 16 }}>
+        Удобнее через приложение SBRezat: оно само подключает Claude Code и Codex и отправляет сессии.{" "}
+        <a href="/downloads/SBRezat-Setup.exe" download>Скачать для Windows</a>
+        {" · "}
+        <a href="/downloads/SBRezat.dmg" download>для macOS</a>
+      </p>}
     </main>
   );
 }

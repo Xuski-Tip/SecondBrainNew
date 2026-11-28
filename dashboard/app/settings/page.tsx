@@ -1,8 +1,10 @@
 "use client";
 
 import { type FormEvent, useState } from "react";
+import { agentText } from "@/lib/desktop";
 import { formatDateTime } from "@/lib/format";
 import { MCP_URL, supabase } from "@/lib/supabase";
+import { useDevice } from "@/lib/useDevice";
 import { unwrap, useLoad } from "@/lib/useLoad";
 
 type Token = { id: string; name: string; created_at: string; last_used_at: string | null };
@@ -16,6 +18,7 @@ export default function SettingsPage() {
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
+  const device = useDevice();
 
   const tokens = useLoad(async () => unwrap(await supabase
     .from("api_tokens").select("id, name, created_at, last_used_at").order("created_at", { ascending: false })) as Token[], [version]);
@@ -61,6 +64,32 @@ export default function SettingsPage() {
       </p>
       <p className={message?.error ? "note error" : "note"} role="status">{message?.text}</p>
 
+      {device.status?.signed_in && (
+        <>
+          <h2>Это устройство</h2>
+          <p>
+            Приложение SBRezat уже сделало всё нужное на этом компьютере: выпустило свои токены, подключило агентов
+            и раз в 15 минут отправляет новые сессии. Вручную здесь ничего настраивать не нужно.
+          </p>
+          <ul className="rows">
+            <li><div className="static"><span>Claude Code</span><span className="muted">{agentText(device.status.claude)}</span></div></li>
+            <li><div className="static"><span>Codex</span><span className="muted">{agentText(device.status.codex)}</span></div></li>
+            <li>
+              <div className="static">
+                <label className="check">
+                  <input type="checkbox" checked={device.status.autostart} onChange={(e) => device.setAutostart(e.target.checked)} />
+                  Запускать приложение вместе с системой
+                </label>
+              </div>
+            </li>
+          </ul>
+          <p className="muted small">
+            Уже открытые сессии агентов увидят базу после перезапуска. Окно можно закрыть: приложение останется
+            в значке рядом с часами и продолжит отправлять сессии.
+          </p>
+        </>
+      )}
+
       <h2>Токены</h2>
       {tokens.error && <p className="error">{tokens.error}</p>}
       <ul className="rows">
@@ -97,7 +126,25 @@ export default function SettingsPage() {
         </section>
       )}
 
-      <h2>Сборщик сессий</h2>
+      {!device.status && (
+        <>
+      <h2>Приложение SBRezat</h2>
+      <p>
+        Приложение делает всё на этой странице само: выпускает токены, подключает Claude Code и Codex и раз в 15 минут
+        отправляет сессии. После установки достаточно войти в него тем же email и паролем.
+      </p>
+      <p>
+        <a href="/downloads/SBRezat-Setup.exe" download>Скачать для Windows</a>
+        {" · "}
+        <a href="/downloads/SBRezat.dmg" download>Скачать для macOS</a>
+      </p>
+      <p className="muted small">
+        Сборки не подписаны. Windows при первом запуске покажет «Неизвестный издатель»: нажмите «Подробнее», затем
+        «Выполнить в любом случае». На macOS откройте приложение правой кнопкой мыши и выберите «Открыть».
+      </p>
+
+      <h2>Сборщик для командной строки</h2>
+      <p className="muted small">Запасной способ для тех, кто не ставит приложение. Вместе с приложением его включать не нужно.</p>
       <p>
         Сборщик раз в 15 минут отправляет в общую базу новые сессии Claude Code и Codex с вашего компьютера.
         Ключи и пароли он скрывает до отправки. Нужен Node.js 18 или новее.
@@ -116,6 +163,8 @@ export default function SettingsPage() {
         Отправляются все проекты, и их видит вся команда. Чтобы исключить проект, впишите часть его имени в список
         exclude в файле .second-brain/config.json в домашней папке. Выключить сборщик: <code>node {COLLECTOR} uninstall</code>.
       </p>
+        </>
+      )}
 
       <h2>Пароль</h2>
       <form onSubmit={changePassword} className="line" style={{ maxWidth: 520 }}>

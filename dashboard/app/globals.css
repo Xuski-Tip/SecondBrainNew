@@ -92,6 +92,11 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 }
 .side nav a:hover { background: var(--paper); }
 .side nav a[aria-current="page"] { border-left-color: var(--accent); background: var(--paper); font-weight: 600; }
+/* Блок приложения SBRezat: состояние этого компьютера и кнопка синхронизации. */
+.device { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding: 12px 8px 0; border-top: 1px solid var(--rule); }
+.device-title { font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.device button { margin-top: 6px; width: 100%; }
+.device + .side-foot { margin-top: 0; }
 .side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; padding: 0 8px; align-items: flex-start; }
 .main { padding: 40px clamp(16px, 4vw, 56px) 80px; max-width: 1180px; width: 100%; }
 
@@ -113,6 +118,8 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 .line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .line > input, .line > select { flex: 1 1 200px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.875rem; color: var(--muted); }
+label.check { flex-direction: row; align-items: center; gap: 8px; font-size: 1rem; color: var(--ink); }
+label.check input { width: auto; }
 
 input, select, textarea, button {
   font: inherit; color: var(--ink);

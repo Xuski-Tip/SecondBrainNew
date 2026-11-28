@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>SBRezat</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main id="login">
+    <h1>SBRezat</h1>
+    <p class="muted">Войдите один раз. Приложение само подключит Claude Code и Codex к общей базе, начнёт отправлять в неё ваши сессии и откроет базу в этом окне.</p>
+    <form id="login-form" class="sheet">
+      <label>Email
+        <input id="email" type="email" autocomplete="username" required>
+      </label>
+      <label>Пароль
+        <input id="password" type="password" autocomplete="current-password" required>
+      </label>
+      <button type="submit" class="primary" id="login-button">Войти и подключить</button>
+      <p class="note" id="login-note" role="status"></p>
+    </form>
+    <p class="muted small">Учётную запись выдаёт администратор. Отправляются сессии всех проектов; ключи и пароли из них вырезаются до отправки.</p>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import { describe, it } from "node:test";
 import { maskSecrets as collectorMask } from "../../collector/second-brain-collector.mjs";
 import { excerpt, parseCard } from "../functions/_shared/card.ts";
@@ -135,5 +136,20 @@ describe("файлы для Google Drive", () => {
     assert.match(markdown, /project: ""/);
     assert.ok(!markdown.includes("## Кратко"));
     assert.match(markdown, /## Полный текст/);
+  });
+});
+
+describe("общий набор проверочных строк маскировки", () => {
+  // Тот же файл читает тест приложения на Rust: три реализации обязаны давать один результат.
+  const { cases } = JSON.parse(fs.readFileSync(new URL("../../collector/test/mask-fixtures.json", import.meta.url), "utf8"));
+
+  it("сборщик и сервер дают ожидаемый результат на каждой строке", () => {
+    assert.ok(cases.length >= 10);
+    for (const item of cases) {
+      const input = item.parts.join("");
+      const expected = { text: item.expected, masked: item.masked };
+      assert.deepEqual(collectorMask(input), expected, `сборщик: ${item.name}`);
+      assert.deepEqual(maskSecrets(input), expected, `сервер: ${item.name}`);
+    }
   });
 });

@@ -1,0 +1,21 @@
+{
+  "comment": "Общие проверочные строки для трёх реализаций маскировки секретов: сборщик (JavaScript), сервер (TypeScript) и приложение (Rust). Вход хранится частями и склеивается в тесте, чтобы сканеры секретов не приняли этот файл за утечку.",
+  "cases": [
+    { "name": "ключ в строке окружения", "parts": ["OPENAI_API_KEY=sk-", "proj-", "a1B2c3D4e5F6g7H8i9J0k1L2"], "expected": "OPENAI_API_KEY=[СКРЫТО]", "masked": 1 },
+    { "name": "токен GitHub в кавычках", "parts": ["token: \"gh", "p_", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "\""], "expected": "token: \"[СКРЫТО]\"", "masked": 1 },
+    { "name": "токен GitHub после кириллицы", "parts": ["ключ gh", "p_", "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB", " готов"], "expected": "ключ [СКРЫТО] готов", "masked": 1 },
+    { "name": "заголовок Bearer", "parts": ["Authorization: Bearer ", "abcDEF123456789012345678"], "expected": "Authorization: Bearer [СКРЫТО]", "masked": 1 },
+    { "name": "пароль в адресе подключения", "parts": ["postgres://admin:", "Sup3rS3cret!", "@db.example.com:5432/app"], "expected": "postgres://admin:[СКРЫТО]@db.example.com:5432/app", "masked": 1 },
+    { "name": "пароль по-русски", "parts": ["пароль = ", "qwerty12345"], "expected": "пароль = [СКРЫТО]", "masked": 1 },
+    { "name": "Пароль с заглавной", "parts": ["Пароль: ", "Qwerty12345"], "expected": "Пароль: [СКРЫТО]", "masked": 1 },
+    { "name": "приватный ключ", "parts": ["до -----BEGIN RSA ", "PRIVATE KEY-----\nMIIabc\ndef\n-----END RSA ", "PRIVATE KEY----- после"], "expected": "до [СКРЫТО] после", "masked": 1 },
+    { "name": "токен сессии", "parts": ["eyJhbGciOiJIUzI1NiIs", ".eyJpc3MiOiJzdXBhYmFzZSIs", ".abcdefghijklmnop"], "expected": "[СКРЫТО]", "masked": 1 },
+    { "name": "личный токен базы", "parts": ["sbr", "_", "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"], "expected": "[СКРЫТО]", "masked": 1 },
+    { "name": "ключ AWS", "parts": ["id AKIA", "ABCDEFGHIJKLMNOP", " конец"], "expected": "id [СКРЫТО] конец", "masked": 1 },
+    { "name": "два секрета в одной строке", "parts": ["API_KEY=", "abcdefgh12345678", " и DB_PASSWORD=", "zyxwvuts87654321"], "expected": "API_KEY=[СКРЫТО] и DB_PASSWORD=[СКРЫТО]", "masked": 2 },
+    { "name": "уже скрытое не считается", "parts": ["PAYMENT_SECRET_KEY=[СКРЫТО]"], "expected": "PAYMENT_SECRET_KEY=[СКРЫТО]", "masked": 0 },
+    { "name": "обычный текст", "parts": ["Обычный текст про токены и пароли без значений"], "expected": "Обычный текст про токены и пароли без значений", "masked": 0 },
+    { "name": "код без значения", "parts": ["const token: string | null = null; password: $(\"x\").value"], "expected": "const token: string | null = null; password: $(\"x\").value", "masked": 0 },
+    { "name": "короткое значение не трогается", "parts": ["token = abc"], "expected": "token = abc", "masked": 0 }
+  ]
+}
