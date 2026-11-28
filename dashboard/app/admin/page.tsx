@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, useState } from "react";
-import { ROLE_LABEL, TABS, useAccess } from "@/lib/access";
+import { INVESTOR, INVESTOR_LABEL, ROLE_LABEL, TABS, useAccess } from "@/lib/access";
 import { formatDate, formatDateTime, plural } from "@/lib/format";
 import { adminCall } from "@/lib/supabase";
 import { useLoad } from "@/lib/useLoad";
@@ -15,13 +15,20 @@ type User = {
   created_at: string;
   last_sign_in_at: string | null;
   records: number;
+  investor: boolean;
+  project_ids: string[];
 };
+
+type Project = { id: string; name: string; records: number };
 
 const ROLE_HELP: Record<string, string> = {
   reader: "видит общую базу, но не пишет в неё",
   editor: "читает и пишет в общую базу",
   admin: "всё, что редактор, плюс управление пользователями",
+  [INVESTOR]: "видит через Claude только назначенные проекты и только пересказ работы",
 };
+
+const LEVELS: Record<string, string> = { ...ROLE_LABEL, [INVESTOR]: INVESTOR_LABEL };
 
 export default function AdminPage() {
   const access = useAccess();
@@ -33,7 +40,9 @@ export default function AdminPage() {
   const [role, setRole] = useState("editor");
   const [passwords, setPasswords] = useState<Record<string, string>>({});
 
-  const users = useLoad(async () => (await adminCall<{ users: User[] }>("list")).users, [version]);
+  const loaded = useLoad(() => adminCall<{ users: User[]; projects: Project[] }>("list"), [version]);
+  const users = { ...loaded, data: loaded.data?.users };
+  const projects = loaded.data?.projects ?? [];
 
   // Выполняет действие, показывает результат и перечитывает список.
   async function run(action: string, payload: Record<string, unknown>, done: string) {
@@ -63,6 +72,11 @@ export default function AdminPage() {
   function toggleTab(user: User, key: string) {
     const hidden = user.hidden_tabs.includes(key) ? user.hidden_tabs.filter((tab) => tab !== key) : [...user.hidden_tabs, key];
     run("set_tabs", { user_id: user.id, hidden_tabs: hidden }, `Вкладки для ${user.email} обновлены.`);
+  }
+
+  function toggleProject(user: User, id: string) {
+    const ids = user.project_ids.includes(id) ? user.project_ids.filter((item) => item !== id) : [...user.project_ids, id];
+    run("set_projects", { user_id: user.id, project_ids: ids }, `Проекты для ${user.email} обновлены.`);
   }
 
   async function setUserPassword(event: FormEvent, user: User) {
@@ -100,7 +114,7 @@ export default function AdminPage() {
         <label>
           Роль
           <select value={role} onChange={(e) => setRole(e.target.value)}>
-            {Object.entries(ROLE_LABEL).map(([id, label]) => <option key={id} value={id}>{label} — {ROLE_HELP[id]}</option>)}
+            {Object.entries(LEVELS).map(([id, label]) => <option key={id} value={id}>{label} — {ROLE_HELP[id]}</option>)}
           </select>
         </label>
         <p className="muted small" style={{ margin: 0 }}>
@@ -127,25 +141,42 @@ export default function AdminPage() {
 
               <div className="cols" style={{ marginTop: 14 }}>
                 <label>
-                  Роль в общей базе
-                  <select value={user.role ?? ""} disabled={self || busy}
-                    onChange={(e) => run("set_role", { user_id: user.id, role: e.target.value }, `Роль для ${user.email} изменена.`)}>
-                    {!user.role && <option value="">нет доступа</option>}
-                    {Object.entries(ROLE_LABEL).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                  Уровень доступа
+                  <select value={user.investor ? INVESTOR : user.role ?? ""} disabled={self || busy}
+                    onChange={(e) => run("set_role", { user_id: user.id, role: e.target.value }, `Уровень доступа для ${user.email} изменён.`)}>
+                    {!user.role && !user.investor && <option value="">нет доступа</option>}
+                    {Object.entries(LEVELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                   </select>
                   {self && <span className="small">Свою роль изменить нельзя, чтобы база не осталась без администратора.</span>}
                 </label>
 
-                <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-                  <legend className="muted small" style={{ padding: 0, marginBottom: 4 }}>Видимые разделы</legend>
-                  {TABS.map((tab) => (
-                    <label key={tab.key} style={{ flexDirection: "row", alignItems: "center", gap: 8, color: "var(--ink)", fontSize: "0.9375rem" }}>
-                      <input type="checkbox" style={{ width: "auto" }} disabled={busy}
-                        checked={!user.hidden_tabs.includes(tab.key)} onChange={() => toggleTab(user, tab.key)} />
-                      {tab.label}
-                    </label>
-                  ))}
-                </fieldset>
+                {user.investor ? (
+                  <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+                    <legend className="muted small" style={{ padding: 0, marginBottom: 4 }}>
+                      Открытые проекты{user.project_ids.length === 0 && " — пока ни одного, человек ничего не увидит"}
+                    </legend>
+                    <div className="checks">
+                      {projects.map((project) => (
+                        <label key={project.id} className="check small">
+                          <input type="checkbox" disabled={busy}
+                            checked={user.project_ids.includes(project.id)} onChange={() => toggleProject(user, project.id)} />
+                          {project.name}
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                ) : (
+                  <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
+                    <legend className="muted small" style={{ padding: 0, marginBottom: 4 }}>Видимые разделы</legend>
+                    {TABS.map((tab) => (
+                      <label key={tab.key} style={{ flexDirection: "row", alignItems: "center", gap: 8, color: "var(--ink)", fontSize: "0.9375rem" }}>
+                        <input type="checkbox" style={{ width: "auto" }} disabled={busy}
+                          checked={!user.hidden_tabs.includes(tab.key)} onChange={() => toggleTab(user, tab.key)} />
+                        {tab.label}
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
               </div>
 
               <form onSubmit={(e) => setUserPassword(e, user)} className="line" style={{ marginTop: 14, maxWidth: 520 }}>
@@ -159,6 +190,17 @@ export default function AdminPage() {
           );
         })}
       </div>
+
+      <h2>Инвесторы</h2>
+      <p>
+        Инвестор не видит сайт и общую базу. Он подключает базу к своему Claude и спрашивает обычным языком,
+        как идёт работа и какие есть задачи. Ему отдаётся только пересказ работы по отмеченным проектам:
+        что сделано, какие решения приняты, какие задачи записаны. Код и полный текст сессий ему недоступны.
+      </p>
+      <p className="muted small">
+        Создайте пользователя с уровнем «Инвестор», отметьте ему проекты и передайте адрес сайта, email и пароль.
+        Инструкцию по подключению он увидит сам после входа на сайт.
+      </p>
 
       <p className="muted small" style={{ marginTop: 24 }}>
         Скрытие разделов убирает их из меню и закрывает страницы в этом интерфейсе. Доступ к самим данным задаёт роль:

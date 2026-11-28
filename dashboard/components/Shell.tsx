@@ -8,6 +8,7 @@ import { type Access, AccessContext, firstOpen, isAdminOnly, TABS, tabOf } from 
 import { desktopInvoke } from "@/lib/desktop";
 import { SHARED_SPACE_ID, supabase } from "@/lib/supabase";
 import DeviceBar from "./DeviceBar";
+import InvestorHome from "./InvestorHome";
 import Login from "./Login";
 
 export default function Shell({ children }: { children: ReactNode }) {
@@ -34,11 +35,17 @@ export default function Shell({ children }: { children: ReactNode }) {
     // скрытие вкладок — удобство интерфейса, а права на данные проверяет сервер.
     Promise.all([
       supabase.from("space_members").select("role").eq("space_id", SHARED_SPACE_ID).eq("user_id", userId).maybeSingle(),
-      supabase.from("profiles").select("hidden_tabs").eq("id", userId).maybeSingle(),
+      supabase.from("profiles").select("hidden_tabs, investor").eq("id", userId).maybeSingle(),
     ]).then(([member, profile]) => {
       if (!alive) return;
       const role = (member.data?.role as string | undefined) ?? null;
-      setAccess({ userId, role, isAdmin: role === "admin", hidden: (profile.data?.hidden_tabs as string[] | undefined) ?? [] });
+      setAccess({
+        userId,
+        role,
+        isAdmin: role === "admin",
+        hidden: (profile.data?.hidden_tabs as string[] | undefined) ?? [],
+        investor: profile.data?.investor === true,
+      });
     });
     return () => {
       alive = false;
@@ -47,7 +54,21 @@ export default function Shell({ children }: { children: ReactNode }) {
 
   if (session === undefined) return null;
   if (session === null) return <Login />;
+  // Страница разрешения доступа для коннектора: без меню, одинаковая для команды и инвесторов.
+  if (pathname.startsWith("/oauth/consent")) return <main className="login">{children}</main>;
   if (!access) return null;
+  // У инвестора разделов сайта нет: только список его проектов и инструкция по подключению к Claude.
+  if (access.investor) {
+    return (
+      <main className="main" style={{ margin: "0 auto", maxWidth: 760 }}>
+        <InvestorHome />
+        <p className="muted small" style={{ marginTop: 32 }}>
+          {session.user.email}{" · "}
+          <button type="button" className="quiet" onClick={() => supabase.auth.signOut()}>Выйти</button>
+        </p>
+      </main>
+    );
+  }
 
   async function signOut() {
     const invoke = desktopInvoke();

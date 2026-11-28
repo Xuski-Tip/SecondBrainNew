@@ -12,6 +12,8 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 
 const ROLES = ["reader", "editor", "admin"];
+// «Инвестор» — не роль в общей базе, а отдельный уровень: только назначенные проекты и только пересказ.
+const INVESTOR = "investor";
 const TABS = ["overview", "graph", "projects", "records", "new"];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const EMAIL_RE = /^[^\s@]{1,64}@[^\s@]{1,255}$/;
@@ -65,8 +67,13 @@ function password(body: Record<string, unknown>): string {
 
 function role(body: Record<string, unknown>): string {
   const value = body.role;
-  if (typeof value !== "string" || !ROLES.includes(value)) throw new Refused("Неизвестная роль.");
+  if (typeof value !== "string" || !(ROLES.includes(value) || value === INVESTOR)) throw new Refused("Неизвестная роль.");
   return value;
+}
+
+async function applyRole(id: string, newRole: string): Promise<void> {
+  if (newRole === INVESTOR) await rpc("admin_set_investor", { p_user_id: id, p_investor: true });
+  else await rpc("admin_set_role", { p_user_id: id, p_role: newRole });
 }
 
 async function rpc(fn: string, params: Record<string, unknown> = {}): Promise<unknown> {
@@ -81,7 +88,7 @@ async function rpc(fn: string, params: Record<string, unknown> = {}): Promise<un
 async function handle(action: string, body: Record<string, unknown>, actor: string): Promise<unknown> {
   switch (action) {
     case "list":
-      return { users: await rpc("admin_list_users") };
+      return { users: await rpc("admin_list_users"), projects: await rpc("admin_list_projects") };
 
     case "create": {
       const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
@@ -94,14 +101,25 @@ async function handle(action: string, body: Record<string, unknown>, actor: stri
         console.error("create user failed:", error?.message);
         throw new Error("create failed");
       }
-      // Триггер регистрации уже создал профиль, личное хранилище и доступ редактора; ставим нужную роль.
-      await rpc("admin_set_role", { p_user_id: data.user.id, p_role: newRole });
+      // Триггер регистрации уже создал профиль, личное хранилище и доступ редактора; ставим нужный уровень.
+      await applyRole(data.user.id, newRole);
       return { user_id: data.user.id };
     }
 
     case "set_role":
-      await rpc("admin_set_role", { p_user_id: userId(body, actor, false), p_role: role(body) });
+      await applyRole(userId(body, actor, false), role(body));
       return { ok: true };
+
+    case "set_projects": {
+      const ids = body.project_ids;
+      if (!Array.isArray(ids) || ids.length > 500 || ids.some((id) => typeof id !== "string" || !UUID_RE.test(id))) {
+        throw new Refused("Некорректный список проектов.");
+      }
+      const target = userId(body, actor, false);
+      if ((await rpc("investor_is", { p_user_id: target })) !== true) throw new Refused("Проекты назначаются только инвестору.");
+      await rpc("admin_set_projects", { p_user_id: target, p_project_ids: [...new Set(ids)] });
+      return { ok: true };
+    }
 
     case "set_tabs": {
       const tabs = body.hidden_tabs;

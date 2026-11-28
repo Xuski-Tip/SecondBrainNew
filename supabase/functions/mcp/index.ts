@@ -1,9 +1,11 @@
 // MCP-сервер Second Brain (Streamable HTTP, JSON-ответы без SSE).
-// Аутентификация: заголовок Authorization: Bearer sbr_... (личный токен пользователя,
-// выпускается функцией public.create_api_token). JWT-проверка Supabase отключена,
-// потому что функция проверяет токен сама.
+// Аутентификация: заголовок Authorization: Bearer с одним из двух значений:
+//   sbr_...  — личный токен (выпускается функцией public.create_api_token), так ходят Claude Code и Codex;
+//   JWT      — сессия Supabase: сайт и коннекторы (Claude и другие клиенты), вошедшие через Supabase Auth.
+// JWT-проверка Supabase на уровне платформы отключена, потому что функция проверяет токен сама.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { INVESTOR_INSTRUCTIONS, METADATA_PATH, resourceMetadata, toolsFor, wwwAuthenticate } from "../_shared/access.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -54,8 +56,9 @@ async function sha256Hex(text: string): Promise<string> {
 // безопасен: без токена чужой сайт ничего не получит.
 const CORS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
   "Access-Control-Allow-Headers": "authorization, content-type, apikey, x-client-info, mcp-protocol-version",
+  "Access-Control-Expose-Headers": "WWW-Authenticate",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -82,8 +85,8 @@ function rpcResult(id: unknown, result: unknown): Response {
   return json({ jsonrpc: "2.0", id, result });
 }
 
-function rpcError(id: unknown, code: number, message: string, status = 200): Response {
-  return json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, status);
+function rpcError(id: unknown, code: number, message: string, status = 200, extra: Record<string, string> = {}): Response {
+  return json({ jsonrpc: "2.0", id: id ?? null, error: { code, message } }, status, extra);
 }
 
 function chunkText(text: string): string[] {
@@ -278,6 +281,38 @@ const TOOLS = [
   },
 ];
 
+// Инструменты инвестора: те же названия, но данные только по назначенным проектам и без полного текста.
+async function callInvestorTool(userId: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+  switch (name) {
+    case "list_projects":
+      return await rpc("investor_list_projects", { p_user_id: userId });
+
+    case "project_context":
+      return await rpc("investor_project_context", {
+        p_user_id: userId,
+        p_project: str(args, "project", 200)!,
+        p_limit: int(args, "limit", 10, 30),
+      });
+
+    case "list_knowledge": {
+      const kind = str(args, "kind", 20, false);
+      if (kind !== null && !["decision", "task", "fix"].includes(kind)) {
+        throw new ToolError('Параметр "kind" должен быть decision, task или fix.');
+      }
+      return await rpc("investor_list_atoms", {
+        p_user_id: userId,
+        p_kind: kind,
+        p_project: str(args, "project", 200, false),
+        p_query: str(args, "query", MAX_QUERY_CHARS, false),
+        p_limit: int(args, "limit", 30, 100),
+      });
+    }
+
+    default:
+      throw new ToolError("Этот инструмент недоступен для вашей учётной записи.");
+  }
+}
+
 async function callTool(userId: string, name: string, args: Record<string, unknown>): Promise<unknown> {
   switch (name) {
     case "list_spaces":
@@ -365,14 +400,21 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response(null, { status: 204, headers: CORS });
   }
+  // Описание для коннектора: где выполнять вход. Отдаётся без токена, секретов в нём нет.
+  if (req.method === "GET" && new URL(req.url).pathname.endsWith(METADATA_PATH)) {
+    return json(resourceMetadata(SUPABASE_URL), 200, { "Cache-Control": "public, max-age=3600" });
+  }
   if (req.method !== "POST") {
     return new Response(null, { status: 405, headers: { Allow: "POST, OPTIONS", ...CORS } });
   }
 
+  // Ответ 401 с этим заголовком запускает у коннектора вход через Supabase Auth.
+  const unauthorized = () => rpcError(null, -32001, "Unauthorized", 401, { "WWW-Authenticate": wwwAuthenticate(SUPABASE_URL) });
+
   const auth = req.headers.get("Authorization") ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
   if (!token) {
-    return rpcError(null, -32001, "Unauthorized", 401);
+    return unauthorized();
   }
   if (rateLimited(await sha256Hex(token))) {
     return rpcError(null, -32002, "Too many requests", 429);
@@ -384,7 +426,7 @@ Deno.serve(async (req: Request) => {
   } catch {
     return rpcError(null, -32603, "Internal error", 500);
   }
-  if (!userId) return rpcError(null, -32001, "Unauthorized", 401);
+  if (!userId) return unauthorized();
 
   const raw = await req.text();
   if (raw.length > MAX_BODY_BYTES) return rpcError(null, -32600, "Request too large", 413);
@@ -405,14 +447,24 @@ Deno.serve(async (req: Request) => {
   // Уведомления (без id) ответа не требуют.
   if (id === undefined) return new Response(null, { status: 202, headers: CORS });
 
+  // Уровень доступа проверяется при каждом запросе: смена его администратором действует сразу.
+  let investor = false;
+  if (method === "initialize" || method === "tools/list" || method === "tools/call") {
+    try {
+      investor = (await rpc<boolean>("investor_is", { p_user_id: userId })) === true;
+    } catch {
+      return rpcError(id, -32603, "Internal error", 500);
+    }
+  }
+
   switch (method) {
     case "initialize": {
       const requested = typeof params.protocolVersion === "string" ? params.protocolVersion : "";
       return rpcResult(id, {
         protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: "second-brain", version: "1.2.0" },
-        instructions:
+        serverInfo: { name: "second-brain", version: "1.3.0" },
+        instructions: investor ? INVESTOR_INSTRUCTIONS :
           "Второй мозг команды: записи сессий Claude Code и Codex по всем проектам, заметки и документы. " +
           "В начале работы над проектом вызови project_context, чтобы узнать прошлые решения и открытые задачи. " +
           "Перед ответом на вопрос о прошлой работе ищи через search или list_knowledge. " +
@@ -424,7 +476,7 @@ Deno.serve(async (req: Request) => {
       return rpcResult(id, {});
 
     case "tools/list":
-      return rpcResult(id, { tools: TOOLS });
+      return rpcResult(id, { tools: toolsFor(TOOLS, investor) });
 
     case "tools/call": {
       const name = typeof params.name === "string" ? params.name : "";
@@ -432,7 +484,7 @@ Deno.serve(async (req: Request) => {
         ? params.arguments as Record<string, unknown>
         : {};
       try {
-        const result = await callTool(userId, name, args);
+        const result = investor ? await callInvestorTool(userId, name, args) : await callTool(userId, name, args);
         return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
       } catch (err) {
         const text = err instanceof ToolError ? err.message : "Внутренняя ошибка сервера.";
