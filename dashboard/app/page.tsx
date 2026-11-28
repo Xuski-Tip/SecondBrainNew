@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import Timeline, { type WeekRow } from "@/components/Timeline";
 import { SOURCES, ago, formatNumber, plural, sourceLabel } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
@@ -32,8 +31,7 @@ export default function OverviewPage() {
       <>
         <h1>База пока пустая</h1>
         <p className="lead">
-          Записи появятся, когда кто-то из команды запустит сборщик сессий или сохранит заметку.
-          Сборщик и инструкция к нему лежат в разделе <Link href="/settings">«Агенты и настройки»</Link>.
+          Записи появятся, когда кто-то из команды войдёт в приложение SBRezat или сохранит заметку.
         </p>
       </>
     );

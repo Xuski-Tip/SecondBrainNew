@@ -4,7 +4,7 @@ import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { type FormEvent, type ReactNode, useEffect, useState } from "react";
-import { type Access, AccessContext, TABS, tabOf } from "@/lib/access";
+import { type Access, AccessContext, firstOpen, isAdminOnly, TABS, tabOf } from "@/lib/access";
 import { desktopInvoke } from "@/lib/desktop";
 import { SHARED_SPACE_ID, supabase } from "@/lib/supabase";
 import DeviceBar from "./DeviceBar";
@@ -68,22 +68,26 @@ export default function Shell({ children }: { children: ReactNode }) {
   const visible = TABS.filter((tab) => !access.hidden.includes(tab.key));
   const nav = [
     ...visible,
-    { key: "settings", href: "/settings", label: "Агенты и настройки" },
-    ...(access.isAdmin ? [{ key: "admin", href: "/admin", label: "Пользователи" }] : []),
+    ...(access.isAdmin
+      ? [
+          { key: "settings", href: "/settings", label: "Агенты и настройки" },
+          { key: "admin", href: "/admin", label: "Пользователи" },
+        ]
+      : []),
   ];
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
   const currentTab = tabOf(pathname);
   // Поиск открывает записи, поэтому скрывается вместе с ними.
   const canSearch = !access.hidden.includes("records");
   const blocked = (currentTab !== null && access.hidden.includes(currentTab)) || (pathname.startsWith("/search") && !canSearch);
-  const adminOnly = pathname.startsWith("/admin") && !access.isAdmin;
-  const fallback = visible[0]?.href ?? "/settings";
+  const adminOnly = isAdminOnly(pathname) && !access.isAdmin;
+  const fallback = firstOpen(access);
 
   return (
     <AccessContext.Provider value={access}>
       <div className="shell">
         <aside className="side">
-          <Link href={fallback} className="brand">Второй мозг</Link>
+          <Link href={fallback ?? "/"} className="brand">Второй мозг</Link>
           {canSearch && (
             <form onSubmit={search} role="search">
               <input
@@ -115,7 +119,7 @@ export default function Shell({ children }: { children: ReactNode }) {
               <h1>Раздел недоступен</h1>
               <p className="lead">
                 {adminOnly ? "Этот раздел открыт только администратору." : "Администратор скрыл этот раздел для вашей учётной записи."}{" "}
-                <Link href={fallback}>Перейти к доступному разделу</Link>
+                {fallback && <Link href={fallback}>Перейти к доступному разделу</Link>}
               </p>
             </>
           ) : children}
