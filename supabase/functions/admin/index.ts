@@ -12,7 +12,7 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
 
 const ROLES = ["reader", "editor", "admin"];
-// «Инвестор» — не роль в общей базе, а отдельный уровень: только назначенные проекты и только пересказ.
+// «Инвестор» — не роль в общей базе, а отдельный уровень: только назначенные проекты, но по ним всё.
 const INVESTOR = "investor";
 const TABS = ["overview", "graph", "projects", "records", "new"];
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -118,15 +118,6 @@ async function handle(action: string, body: Record<string, unknown>, actor: stri
       const target = userId(body, actor, false);
       if ((await rpc("investor_is", { p_user_id: target })) !== true) throw new Refused("Проекты назначаются только инвестору.");
       await rpc("admin_set_projects", { p_user_id: target, p_project_ids: [...new Set(ids)] });
-      return { ok: true };
-    }
-
-    // Разрешает или запрещает инвестору читать полный текст записей назначенных проектов.
-    case "set_records": {
-      if (typeof body.allowed !== "boolean") throw new Refused("Некорректное значение настройки.");
-      const target = userId(body, actor, false);
-      if ((await rpc("investor_is", { p_user_id: target })) !== true) throw new Refused("Эта настройка есть только у инвестора.");
-      await rpc("admin_set_investor_records", { p_user_id: target, p_allowed: body.allowed });
       return { ok: true };
     }
 

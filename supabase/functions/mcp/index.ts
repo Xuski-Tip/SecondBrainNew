@@ -6,8 +6,8 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
-  type InvestorLevel, investorInstructions, investorLevel, investorTools, METADATA_PATH, RECORD_PART_CHARS, RECORD_PART_MAX,
-  recordPart, resourceMetadata, toolsFor, wwwAuthenticate,
+  INVESTOR_INSTRUCTIONS, METADATA_PATH, RECORD_PART_CHARS, RECORD_PART_MAX, recordPart, resourceMetadata, toolsFor,
+  wwwAuthenticate,
 } from "../_shared/access.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -316,22 +316,14 @@ const INVESTOR_TOOL_OVERRIDES: Record<string, Tool> = {
   },
 };
 
-function toolList(level: InvestorLevel): Tool[] {
-  const tools: Tool[] = toolsFor(TOOLS, level);
-  return level === null ? tools : tools.map((tool) => INVESTOR_TOOL_OVERRIDES[tool.name] ?? tool);
+function toolList(investor: boolean): Tool[] {
+  const tools: Tool[] = toolsFor(TOOLS, investor);
+  return investor ? tools.map((tool) => INVESTOR_TOOL_OVERRIDES[tool.name] ?? tool) : tools;
 }
 
 // Инструменты инвестора: те же названия, но данные только по назначенным проектам.
-// Полный текст записей — только на уровне "records"; базовые функции проверяют его ещё раз.
-async function callInvestorTool(
-  userId: string,
-  level: InvestorLevel,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<unknown> {
-  if (!investorTools(level).includes(name)) {
-    throw new ToolError("Этот инструмент недоступен для вашей учётной записи.");
-  }
+// Границу проектов держат функции базы investor_*, а не этот код.
+async function callInvestorTool(userId: string, name: string, args: Record<string, unknown>): Promise<unknown> {
   switch (name) {
     case "list_projects":
       return await rpc("investor_list_projects", { p_user_id: userId });
@@ -518,10 +510,10 @@ Deno.serve(async (req: Request) => {
   if (id === undefined) return new Response(null, { status: 202, headers: CORS });
 
   // Уровень доступа проверяется при каждом запросе: смена его администратором действует сразу.
-  let level: InvestorLevel = null;
+  let investor = false;
   if (method === "initialize" || method === "tools/list" || method === "tools/call") {
     try {
-      level = investorLevel(await rpc<string | null>("investor_level", { p_user_id: userId }));
+      investor = (await rpc<boolean>("investor_is", { p_user_id: userId })) === true;
     } catch {
       return rpcError(id, -32603, "Internal error", 500);
     }
@@ -534,7 +526,7 @@ Deno.serve(async (req: Request) => {
         protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
         capabilities: { tools: {} },
         serverInfo: { name: "second-brain", version: "1.4.0" },
-        instructions: level !== null ? investorInstructions(level) :
+        instructions: investor ? INVESTOR_INSTRUCTIONS :
           "Второй мозг команды: записи сессий Claude Code и Codex по всем проектам, заметки и документы. " +
           "В начале работы над проектом вызови project_context, чтобы узнать прошлые решения и открытые задачи. " +
           "Перед ответом на вопрос о прошлой работе ищи через search или list_knowledge. " +
@@ -546,7 +538,7 @@ Deno.serve(async (req: Request) => {
       return rpcResult(id, {});
 
     case "tools/list":
-      return rpcResult(id, { tools: toolList(level) });
+      return rpcResult(id, { tools: toolList(investor) });
 
     case "tools/call": {
       const name = typeof params.name === "string" ? params.name : "";
@@ -554,7 +546,7 @@ Deno.serve(async (req: Request) => {
         ? params.arguments as Record<string, unknown>
         : {};
       try {
-        const result = level !== null ? await callInvestorTool(userId, level, name, args) : await callTool(userId, name, args);
+        const result = investor ? await callInvestorTool(userId, name, args) : await callTool(userId, name, args);
         return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
       } catch (err) {
         const text = err instanceof ToolError ? err.message : "Внутренняя ошибка сервера.";
