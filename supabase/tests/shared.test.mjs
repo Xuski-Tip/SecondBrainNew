@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { maskSecrets as collectorMask } from "../../collector/second-brain-collector.mjs";
+import { INVESTOR_TOOLS, METADATA_PATH, mcpUrl, resourceMetadata, toolsFor, wwwAuthenticate } from "../functions/_shared/access.ts";
 import { excerpt, parseCard } from "../functions/_shared/card.ts";
 import { fileName, safeName, toMarkdown } from "../functions/_shared/markdown.ts";
 import { MASK, chunkText, maskSecrets } from "../functions/_shared/text.ts";
@@ -151,5 +152,31 @@ describe("общий набор проверочных строк маскиро
       assert.deepEqual(collectorMask(input), expected, `сборщик: ${item.name}`);
       assert.deepEqual(maskSecrets(input), expected, `сервер: ${item.name}`);
     }
+  });
+});
+
+describe("доступ инвестора и вход коннектора", () => {
+  const tools = ["list_projects", "project_context", "list_knowledge", "list_spaces", "search", "save_note", "get_document", "list_documents"]
+    .map((name) => ({ name }));
+
+  it("инвестору не выдаются поиск по тексту, полный текст и запись", () => {
+    const names = toolsFor(tools, true).map((tool) => tool.name);
+    assert.deepEqual(names, ["list_projects", "project_context", "list_knowledge"]);
+    for (const closed of ["search", "get_document", "save_note", "list_documents", "list_spaces"]) {
+      assert.equal(INVESTOR_TOOLS.includes(closed), false, closed);
+    }
+  });
+
+  it("участнику команды доступны все инструменты", () => {
+    assert.equal(toolsFor(tools, false).length, tools.length);
+  });
+
+  it("описание сервера называет его адрес буква в букву и сервер входа Supabase", () => {
+    const base = "https://abc.supabase.co";
+    const metadata = resourceMetadata(`${base}/`);
+    assert.equal(mcpUrl(base), "https://abc.supabase.co/functions/v1/mcp");
+    assert.equal(metadata.resource, "https://abc.supabase.co/functions/v1/mcp");
+    assert.deepEqual(metadata.authorization_servers, ["https://abc.supabase.co/auth/v1"]);
+    assert.equal(wwwAuthenticate(base), `Bearer resource_metadata="https://abc.supabase.co/functions/v1/mcp${METADATA_PATH}"`);
   });
 });

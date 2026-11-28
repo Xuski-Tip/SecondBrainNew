@@ -1,5 +1,6 @@
 "use client";
 
+import { usePathname } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { desktopInvoke } from "@/lib/desktop";
 import { supabase } from "@/lib/supabase";
@@ -19,6 +20,8 @@ export default function Login() {
   // В окне приложения ссылки на его же установщик не нужны.
   const [inApp, setInApp] = useState(false);
   useEffect(() => setInApp(desktopInvoke() !== null), []);
+  // Человек пришёл из Claude подключать базу: после входа он попадёт на страницу разрешения.
+  const connecting = usePathname().startsWith("/oauth/consent");
 
   async function signIn(event: FormEvent) {
     event.preventDefault();
@@ -49,7 +52,11 @@ export default function Login() {
   return (
     <main className="login">
       <h1>Второй мозг</h1>
-      <p className="muted">Общая память команды. Учётную запись выдаёт администратор.</p>
+      <p className="muted">
+        {connecting
+          ? "Войдите, чтобы подключить базу к Claude. Используйте email и пароль, которые вам выдали."
+          : "Общая память команды. Учётную запись выдаёт администратор."}
+      </p>
       <form onSubmit={signIn} className="sheet stack">
         <label>
           Email
@@ -61,10 +68,12 @@ export default function Login() {
             onChange={(e) => setPassword(e.target.value)} />
         </label>
         <button type="submit" className="primary" disabled={busy}>Войти</button>
-        <button type="button" className="quiet" disabled={busy} onClick={sendLink}>Войти по ссылке из письма</button>
+        {!connecting && (
+          <button type="button" className="quiet" disabled={busy} onClick={sendLink}>Войти по ссылке из письма</button>
+        )}
         <p className={message?.error ? "note error" : "note"} role="status">{message?.text}</p>
       </form>
-      {!inApp && <p className="muted small" style={{ marginTop: 16 }}>
+      {!inApp && !connecting && <p className="muted small" style={{ marginTop: 16 }}>
         Удобнее через приложение SBRezat: оно само подключает Claude Code и Codex и отправляет сессии.{" "}
         <a href="/downloads/SBRezat-Setup.exe" download>Скачать для Windows</a>
         {" · "}

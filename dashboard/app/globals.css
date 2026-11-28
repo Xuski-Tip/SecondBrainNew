@@ -120,6 +120,8 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 label { display: flex; flex-direction: column; gap: 4px; font-size: 0.875rem; color: var(--muted); }
 label.check { flex-direction: row; align-items: center; gap: 8px; font-size: 1rem; color: var(--ink); }
 label.check input { width: auto; }
+label.check.small { font-size: 0.875rem; }
+.checks { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 4px 16px; }
 
 input, select, textarea, button {
   font: inherit; color: var(--ink);

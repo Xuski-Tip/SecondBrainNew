@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { firstOpen, isAdminOnly, TABS, tabOf } from "../lib/access.ts";
+import { isClaudeHost, returnHost } from "../lib/connector.ts";
 import { agentText, desktopInvoke, syncMessage } from "../lib/desktop.ts";
 import { ago, plural, sourceColor, sourceLabel } from "../lib/format.ts";
 
@@ -107,5 +108,21 @@ describe("связь сайта с приложением", () => {
     assert.equal(agentText("connected"), "подключён");
     assert.equal(agentText(""), "не подключён");
     assert.equal(agentText("что-то новое"), "что-то новое");
+  });
+});
+
+describe("страница разрешения доступа", () => {
+  it("возвращает только по зашифрованному адресу или в программу на этом же компьютере", () => {
+    assert.equal(returnHost("https://claude.ai/api/mcp/auth_callback?code=1"), "claude.ai");
+    assert.equal(returnHost("http://localhost:53124/callback"), "localhost:53124");
+    assert.equal(returnHost("http://127.0.0.1:8080/cb"), "127.0.0.1:8080");
+    for (const bad of ["http://example.com/cb", "javascript:alert(1)", "data:text/html,x", "claude://cb", "не адрес", ""]) {
+      assert.equal(returnHost(bad), null, bad);
+    }
+  });
+
+  it("отличает адрес Claude от похожего на него", () => {
+    for (const host of ["claude.ai", "app.claude.com"]) assert.equal(isClaudeHost(host), true, host);
+    for (const host of ["claude.ai.example.com", "notclaude.ai", "localhost:53124"]) assert.equal(isClaudeHost(host), false, host);
   });
 });

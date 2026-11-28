@@ -11,15 +11,20 @@ export const TABS = [
   { key: "new", href: "/new", label: "Новая заметка" },
 ] as const;
 
+// Уровень «инвестор» задаётся отдельно от ролей общей базы: он в неё не входит.
+export const INVESTOR = "investor";
+export const INVESTOR_LABEL = "Инвестор";
+
 export const ROLE_LABEL: Record<string, string> = {
   reader: "Читатель",
   editor: "Редактор",
   admin: "Администратор",
 };
 
-export type Access = { userId: string; role: string | null; isAdmin: boolean; hidden: string[] };
+// investor: человек видит только назначенные проекты и только через Claude; разделов сайта у него нет.
+export type Access = { userId: string; role: string | null; isAdmin: boolean; hidden: string[]; investor: boolean };
 
-export const AccessContext = createContext<Access>({ userId: "", role: null, isAdmin: false, hidden: [] });
+export const AccessContext = createContext<Access>({ userId: "", role: null, isAdmin: false, hidden: [], investor: false });
 export const useAccess = () => useContext(AccessContext);
 
 // Разделы только для администратора: пользователи, а также токены и подключение агентов.
