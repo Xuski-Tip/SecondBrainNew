@@ -10,6 +10,7 @@ export type DeviceStatus = {
   syncing: boolean;
   claude: string;
   codex: string;
+  chat?: string;
   autostart: boolean;
 };
 

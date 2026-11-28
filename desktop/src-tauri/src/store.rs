@@ -34,6 +34,9 @@ pub struct Profile {
     pub claude: String,
     #[serde(default)]
     pub codex: String,
+    /// Обычный чат приложения Claude.
+    #[serde(default)]
+    pub chat: String,
 }
 
 pub fn load_profile(dir: &Path) -> Profile {
@@ -58,7 +61,7 @@ mod tests {
     fn profile_survives_a_round_trip_and_defaults_when_missing_or_broken() {
         let dir = tempfile::tempdir().unwrap();
         assert_eq!(load_profile(dir.path()), Profile::default());
-        let profile = Profile { email: "a@b.c".into(), claude: "connected".into(), codex: "not_installed".into() };
+        let profile = Profile { email: "a@b.c".into(), claude: "connected".into(), codex: "not_installed".into(), chat: "connected".into() };
         save_profile(dir.path(), &profile);
         assert_eq!(load_profile(dir.path()), profile);
         fs::write(dir.path().join("desktop.json"), "{ сломано").unwrap();

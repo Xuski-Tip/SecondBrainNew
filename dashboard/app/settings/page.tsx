@@ -68,12 +68,13 @@ export default function SettingsPage() {
         <>
           <h2>Это устройство</h2>
           <p>
-            Приложение SBRezat уже сделало всё нужное на этом компьютере: выпустило свои токены, подключило агентов
+            Приложение SBRezat уже сделало всё нужное на этом компьютере: выпустило свои токены, подключило агентов и чат Claude
             и раз в 15 минут отправляет новые сессии. Вручную здесь ничего настраивать не нужно.
           </p>
           <ul className="rows">
             <li><div className="static"><span>Claude Code</span><span className="muted">{agentText(device.status.claude)}</span></div></li>
             <li><div className="static"><span>Codex</span><span className="muted">{agentText(device.status.codex)}</span></div></li>
+            <li><div className="static"><span>Чат Claude</span><span className="muted">{agentText(device.status.chat ?? "")}</span></div></li>
             <li>
               <div className="static">
                 <label className="check">
@@ -84,7 +85,7 @@ export default function SettingsPage() {
             </li>
           </ul>
           <p className="muted small">
-            Уже открытые сессии агентов увидят базу после перезапуска. Окно можно закрыть: приложение останется
+            Уже открытые сессии агентов и приложение Claude увидят базу после перезапуска. Окно можно закрыть: приложение останется
             в значке рядом с часами и продолжит отправлять сессии.
           </p>
         </>

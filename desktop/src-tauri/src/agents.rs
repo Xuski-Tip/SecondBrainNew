@@ -1,4 +1,4 @@
-//! Подключение агентов к базе: прописывает MCP-сервер в настройках Claude Code и Codex.
+//! Подключение агентов к базе: прописывает MCP-сервер в настройках Claude Code, Codex и чата Claude.
 //!
 //! Меняется только запись `second-brain`; остальное содержимое файлов сохраняется как есть.
 //! Перед первой правкой рядом кладётся копия файла с окончанием `.second-brain-backup`.
@@ -6,7 +6,7 @@
 use serde_json::{json, Value};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 pub const MCP_URL: &str = "https://zfrtaexjofgxkzhqgrmz.supabase.co/functions/v1/mcp";
 const SERVER: &str = "second-brain";
@@ -65,6 +65,76 @@ pub fn codex_config(existing: &str, token: &str) -> Option<String> {
     server["http_headers"] = toml_edit::value(headers);
     servers.insert(SERVER, toml_edit::Item::Table(server));
     Some(document.to_string())
+}
+
+const CHAT_CONFIG: &str = "claude_desktop_config.json";
+
+fn chat_server(command: &str) -> Value {
+    json!({ "command": command, "args": [crate::bridge::FLAG] })
+}
+
+/// Новый текст настроек приложения Claude с локальным сервером: чат запускает само приложение SBRezat
+/// в режиме моста. Токена в файле нет. `None`, если файл не разобрать.
+pub fn chat_config(existing: Option<&str>, command: &str) -> Option<String> {
+    let mut root: Value = match existing {
+        Some(text) if !text.trim().is_empty() => serde_json::from_str(text).ok()?,
+        _ => json!({}),
+    };
+    let servers = root.as_object_mut()?.entry("mcpServers").or_insert_with(|| json!({}));
+    servers.as_object_mut()?.insert(SERVER.into(), chat_server(command));
+    serde_json::to_string_pretty(&root).ok()
+}
+
+/// Папки, где приложение Claude на этом компьютере хранит настройки. Пустой список — оно не установлено.
+pub fn chat_dirs() -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    // Обычная установка: %APPDATA%\Claude, ~/Library/Application Support/Claude, ~/.config/Claude.
+    if let Some(dir) = dirs::config_dir().map(|dir| dir.join("Claude")) {
+        if dir.is_dir() {
+            found.push(dir);
+        }
+    }
+    // Установка из магазина Windows держит данные в отдельной папке с именем пакета.
+    #[cfg(windows)]
+    if let Some(entries) = dirs::data_local_dir().and_then(|dir| fs::read_dir(dir.join("Claude-Data")).ok()) {
+        found.extend(entries.flatten().map(|entry| entry.path()).filter(|path| path.is_dir()));
+    }
+    found
+}
+
+/// Подключает чат Claude. Файл переписывается, только если записи нет или она устарела:
+/// функция вызывается по расписанию и возвращает запись, если приложение Claude её затёрло.
+pub fn connect_chat(dirs: &[PathBuf], command: &str) -> Outcome {
+    if dirs.is_empty() {
+        return Outcome::NotInstalled;
+    }
+    let mut connected = false;
+    for dir in dirs {
+        let file = dir.join(CHAT_CONFIG);
+        let existing = fs::read_to_string(&file).ok();
+        let current = existing.as_deref().and_then(|text| serde_json::from_str::<Value>(text).ok());
+        if current.as_ref().and_then(|root| root.pointer("/mcpServers/second-brain")) == Some(&chat_server(command)) {
+            connected = true;
+            continue;
+        }
+        let Some(updated) = chat_config(existing.as_deref(), command) else { continue };
+        backup_once(&file);
+        connected |= write_atomic(&file, &updated).is_ok();
+    }
+    if connected { Outcome::Connected } else { Outcome::Failed }
+}
+
+pub fn disconnect_chat(dirs: &[PathBuf]) {
+    for dir in dirs {
+        let file = dir.join(CHAT_CONFIG);
+        let Some(mut root) = fs::read_to_string(&file).ok().and_then(|text| serde_json::from_str::<Value>(&text).ok()) else { continue };
+        let removed = root.get_mut("mcpServers").and_then(Value::as_object_mut).and_then(|servers| servers.remove(SERVER));
+        if removed.is_some() {
+            if let Ok(text) = serde_json::to_string_pretty(&root) {
+                let _ = write_atomic(&file, &text);
+            }
+        }
+    }
 }
 
 pub fn connect_claude(home: &Path, token: &str) -> Outcome {
@@ -144,6 +214,63 @@ mod tests {
     fn a_broken_claude_file_is_left_alone() {
         assert_eq!(claude_config(Some("{ не json"), TOKEN), None);
         assert_eq!(claude_config(Some("[1, 2]"), TOKEN), None);
+    }
+
+    #[test]
+    fn chat_config_adds_a_local_server_without_the_token() {
+        let existing = r#"{"coworkUserFilesPath": "C:\\Users\\a\\Claude", "preferences": {"sidebarMode": "chat"}}"#;
+        let text = chat_config(Some(existing), r"C:\Apps\SBRezat\second-brain-desktop.exe").unwrap();
+        let updated: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(updated["preferences"]["sidebarMode"], "chat");
+        assert_eq!(updated["mcpServers"]["second-brain"]["command"], r"C:\Apps\SBRezat\second-brain-desktop.exe");
+        assert_eq!(updated["mcpServers"]["second-brain"]["args"], json!(["--mcp-stdio"]));
+        assert!(!text.contains("Bearer") && !text.contains("sbr_"));
+        let keys: Vec<&String> = updated.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["coworkUserFilesPath", "preferences", "mcpServers"]);
+        assert_eq!(chat_config(Some("{ не json"), "x"), None);
+    }
+
+    #[test]
+    fn chat_is_connected_once_restored_when_erased_and_removed_on_sign_out() {
+        assert_eq!(connect_chat(&[], "app"), Outcome::NotInstalled);
+
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(CHAT_CONFIG);
+        let dirs = [dir.path().to_path_buf()];
+        fs::write(&file, r#"{"preferences":{"a":1},"mcpServers":{"other":{"command":"x"}}}"#).unwrap();
+
+        assert_eq!(connect_chat(&dirs, "app"), Outcome::Connected);
+        let backup = dir.path().join("claude_desktop_config.json.second-brain-backup");
+        assert!(backup.exists());
+        // Повторный вызов ничего не переписывает: файл остаётся тем же байт в байт.
+        let written = fs::read_to_string(&file).unwrap();
+        fs::write(&file, written.replace("  ", "\t")).unwrap();
+        let reformatted = fs::read_to_string(&file).unwrap();
+        assert_eq!(connect_chat(&dirs, "app"), Outcome::Connected);
+        assert_eq!(fs::read_to_string(&file).unwrap(), reformatted);
+
+        // Приложение Claude сохранило свои настройки поверх и стёрло запись: она возвращается.
+        fs::write(&file, r#"{"preferences":{"a":2}}"#).unwrap();
+        assert_eq!(connect_chat(&dirs, "app"), Outcome::Connected);
+        // Путь к приложению изменился после переустановки: запись обновляется.
+        assert_eq!(connect_chat(&dirs, "moved"), Outcome::Connected);
+        let root: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!(root["mcpServers"]["second-brain"]["command"], "moved");
+        assert_eq!(root["preferences"]["a"], 2);
+
+        disconnect_chat(&dirs);
+        let root: Value = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert!(root["mcpServers"].get("second-brain").is_none());
+        assert_eq!(root["preferences"]["a"], 2);
+    }
+
+    #[test]
+    fn a_broken_chat_file_is_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(CHAT_CONFIG);
+        fs::write(&file, "{ не json").unwrap();
+        assert_eq!(connect_chat(&[dir.path().to_path_buf()], "app"), Outcome::Failed);
+        assert_eq!(fs::read_to_string(&file).unwrap(), "{ не json");
     }
 
     #[test]

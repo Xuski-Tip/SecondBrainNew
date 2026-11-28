@@ -3,6 +3,7 @@
 
 mod agents;
 mod api;
+mod bridge;
 mod collector;
 mod store;
 
@@ -42,6 +43,7 @@ struct Status {
     syncing: bool,
     claude: String,
     codex: String,
+    chat: String,
     autostart: bool,
 }
 
@@ -66,6 +68,7 @@ fn status_of(app: &AppHandle) -> Status {
         syncing: state.syncing.load(Ordering::SeqCst),
         claude: profile.claude,
         codex: profile.codex,
+        chat: profile.chat,
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
     }
 }
@@ -210,6 +213,30 @@ fn disable_cli_collector() {
     }
 }
 
+/// Подключает обычный чат приложения Claude: он запускает это же приложение в режиме моста.
+fn connect_chat() -> String {
+    let outcome = match std::env::current_exe().ok().and_then(|path| path.to_str().map(str::to_string)) {
+        Some(command) => agents::connect_chat(&agents::chat_dirs(), &command),
+        None => agents::Outcome::Failed,
+    };
+    outcome_text(outcome).into()
+}
+
+/// Приложение Claude сохраняет свои настройки целиком и может стереть запись о базе; после переустановки
+/// SBRezat меняется и путь к нему. Поэтому запись проверяется при запуске и перед каждой отправкой сессий.
+fn keep_chat_connected() {
+    if store::load_secret(store::AGENT_TOKEN).is_none() {
+        return;
+    }
+    let Some(paths) = Paths::for_user() else { return };
+    let mut profile = store::load_profile(&paths.dir);
+    let chat = connect_chat();
+    if profile.chat != chat {
+        profile.chat = chat;
+        store::save_profile(&paths.dir, &profile);
+    }
+}
+
 /// Вход: проверка пароля, выпуск токенов, сохранение и подключение агентов.
 fn sign_in_blocking(email: &str, password: &str) -> Result<api::Session, String> {
     let paths = Paths::for_user().ok_or("Не удалось найти домашнюю папку пользователя.")?;
@@ -232,6 +259,7 @@ fn sign_in_blocking(email: &str, password: &str) -> Result<api::Session, String>
             email: session.email.clone(),
             claude: outcome_text(agents::connect_claude(&home, &agent_token)).into(),
             codex: outcome_text(agents::connect_codex(&home, &agent_token)).into(),
+            chat: connect_chat(),
         },
     );
     disable_cli_collector();
@@ -283,6 +311,7 @@ fn sign_out(app: AppHandle, state: State<'_, AppState>) {
     if let Some(home) = dirs::home_dir() {
         agents::disconnect(&home);
     }
+    agents::disconnect_chat(&agents::chat_dirs());
     if let Some(paths) = Paths::for_user() {
         store::save_profile(&paths.dir, &store::Profile::default());
     }
@@ -330,6 +359,10 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 fn main() {
+    // Запуск чатом Claude в режиме моста: без окна, значка и второго экземпляра.
+    if std::env::args().any(|arg| arg == bridge::FLAG) {
+        return bridge::run();
+    }
     tauri::Builder::default()
         // Повторный запуск не создаёт второй значок, а показывает окно уже работающего приложения.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
@@ -351,6 +384,7 @@ fn main() {
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(20));
                 loop {
+                    keep_chat_connected();
                     run_sync(&handle);
                     std::thread::sleep(SYNC_EVERY);
                 }
@@ -383,6 +417,7 @@ mod tests {
             syncing: false,
             claude: String::new(),
             codex: String::new(),
+            chat: String::new(),
             autostart: false,
         }
     }
