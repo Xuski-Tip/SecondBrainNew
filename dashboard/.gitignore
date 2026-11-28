@@ -7,5 +7,3 @@ next-env.d.ts
 .env*
 
 # установщики приложения: собираются отдельно и выкладываются на сайт, в git не хранятся
-public/downloads/*
-!public/downloads/.gitkeep
