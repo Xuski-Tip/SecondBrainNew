@@ -17,6 +17,7 @@ type User = {
   records: number;
   investor: boolean;
   project_ids: string[];
+  investor_records: boolean;
 };
 
 type Project = { id: string; name: string; records: number };
@@ -77,6 +78,15 @@ export default function AdminPage() {
   function toggleProject(user: User, id: string) {
     const ids = user.project_ids.includes(id) ? user.project_ids.filter((item) => item !== id) : [...user.project_ids, id];
     run("set_projects", { user_id: user.id, project_ids: ids }, `Проекты для ${user.email} обновлены.`);
+  }
+
+  function toggleRecords(user: User) {
+    const allowed = !user.investor_records;
+    const warning = `Открыть ${user.email} полный текст записей? Это рабочие сессии целиком: переписка с агентом, ` +
+      "фрагменты кода, имена клиентов и сервисов. Сейчас ему виден только пересказ.";
+    if (allowed && !window.confirm(warning)) return;
+    run("set_records", { user_id: user.id, allowed },
+      allowed ? `Записи для ${user.email} открыты.` : `Записи для ${user.email} закрыты, остался пересказ.`);
   }
 
   async function setUserPassword(event: FormEvent, user: User) {
@@ -164,6 +174,10 @@ export default function AdminPage() {
                         </label>
                       ))}
                     </div>
+                    <label className="check small" style={{ marginTop: 10 }}>
+                      <input type="checkbox" disabled={busy} checked={user.investor_records} onChange={() => toggleRecords(user)} />
+                      Доступ к записям: полный текст, а не только пересказ
+                    </label>
                   </fieldset>
                 ) : (
                   <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
@@ -196,6 +210,12 @@ export default function AdminPage() {
         Инвестор не видит сайт и общую базу. Он подключает базу к своему Claude и спрашивает обычным языком,
         как идёт работа и какие есть задачи. Ему отдаётся только пересказ работы по отмеченным проектам:
         что сделано, какие решения приняты, какие задачи записаны. Код и полный текст сессий ему недоступны.
+      </p>
+      <p>
+        Галочка «Доступ к записям» в карточке инвестора открывает ему и полный текст записей по тем же проектам.
+        Это рабочие сессии целиком, с перепиской и фрагментами кода, поэтому включайте её тем, кому доверяете подробности.
+        Ключи и пароли в записях скрыты ещё при сборе. Настройка действует сразу; чтобы Claude увидел новые возможности,
+        инвестору нужно начать новый чат.
       </p>
       <p className="muted small">
         Создайте пользователя с уровнем «Инвестор», отметьте ему проекты и передайте адрес сайта, email и пароль.

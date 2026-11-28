@@ -121,6 +121,15 @@ async function handle(action: string, body: Record<string, unknown>, actor: stri
       return { ok: true };
     }
 
+    // Разрешает или запрещает инвестору читать полный текст записей назначенных проектов.
+    case "set_records": {
+      if (typeof body.allowed !== "boolean") throw new Refused("Некорректное значение настройки.");
+      const target = userId(body, actor, false);
+      if ((await rpc("investor_is", { p_user_id: target })) !== true) throw new Refused("Эта настройка есть только у инвестора.");
+      await rpc("admin_set_investor_records", { p_user_id: target, p_allowed: body.allowed });
+      return { ok: true };
+    }
+
     case "set_tabs": {
       const tabs = body.hidden_tabs;
       if (!Array.isArray(tabs) || tabs.some((tab) => typeof tab !== "string" || !TABS.includes(tab))) {

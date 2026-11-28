@@ -5,7 +5,10 @@
 // JWT-проверка Supabase на уровне платформы отключена, потому что функция проверяет токен сама.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { INVESTOR_INSTRUCTIONS, METADATA_PATH, resourceMetadata, toolsFor, wwwAuthenticate } from "../_shared/access.ts";
+import {
+  type InvestorLevel, investorInstructions, investorLevel, investorTools, METADATA_PATH, RECORD_PART_CHARS, RECORD_PART_MAX,
+  recordPart, resourceMetadata, toolsFor, wwwAuthenticate,
+} from "../_shared/access.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -281,8 +284,54 @@ const TOOLS = [
   },
 ];
 
-// Инструменты инвестора: те же названия, но данные только по назначенным проектам и без полного текста.
-async function callInvestorTool(userId: string, name: string, args: Record<string, unknown>): Promise<unknown> {
+// Инвестору список записей описывается иначе: у него нет хранилищ, зато есть отбор по проекту.
+type Tool = { name: string; description: string; inputSchema: Record<string, unknown> };
+const INVESTOR_TOOL_OVERRIDES: Record<string, Tool> = {
+  list_documents: {
+    name: "list_documents",
+    description: "Записи назначенных проектов, сначала свежие: id, заголовок, проект, пересказ, дата. Полный текст — через get_document.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        project: PROJECT_PROP,
+        limit: { type: "integer", minimum: 1, maximum: 100, description: "По умолчанию 30." },
+      },
+      additionalProperties: false,
+    },
+  },
+  get_document: {
+    name: "get_document",
+    description: "Текст записи по id из list_documents. Длинная запись приходит частями: в ответе есть общий размер " +
+      "content_chars_total и next_offset для следующей части (null, если это конец).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        document_id: { type: "string", description: "UUID записи." },
+        offset: { type: "integer", minimum: 0, description: "С какого знака читать (по умолчанию 0)." },
+        max_chars: { type: "integer", minimum: 1, maximum: RECORD_PART_MAX, description: `Размер части (по умолчанию ${RECORD_PART_CHARS}).` },
+      },
+      required: ["document_id"],
+      additionalProperties: false,
+    },
+  },
+};
+
+function toolList(level: InvestorLevel): Tool[] {
+  const tools: Tool[] = toolsFor(TOOLS, level);
+  return level === null ? tools : tools.map((tool) => INVESTOR_TOOL_OVERRIDES[tool.name] ?? tool);
+}
+
+// Инструменты инвестора: те же названия, но данные только по назначенным проектам.
+// Полный текст записей — только на уровне "records"; базовые функции проверяют его ещё раз.
+async function callInvestorTool(
+  userId: string,
+  level: InvestorLevel,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<unknown> {
+  if (!investorTools(level).includes(name)) {
+    throw new ToolError("Этот инструмент недоступен для вашей учётной записи.");
+  }
   switch (name) {
     case "list_projects":
       return await rpc("investor_list_projects", { p_user_id: userId });
@@ -306,6 +355,27 @@ async function callInvestorTool(userId: string, name: string, args: Record<strin
         p_query: str(args, "query", MAX_QUERY_CHARS, false),
         p_limit: int(args, "limit", 30, 100),
       });
+    }
+
+    case "list_documents":
+      return await rpc("investor_list_documents", {
+        p_user_id: userId,
+        p_project: str(args, "project", 200, false),
+        p_limit: int(args, "limit", 30, 100),
+      });
+
+    case "get_document": {
+      const offset = args.offset ?? 0;
+      if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
+        throw new ToolError('Параметр "offset" должен быть целым числом от нуля.');
+      }
+      const size = int(args, "max_chars", RECORD_PART_CHARS, RECORD_PART_MAX);
+      const rows = await rpc<({ content: string } & Record<string, unknown>)[]>("investor_get_document", {
+        p_user_id: userId,
+        p_document_id: uuid(args, "document_id", true),
+      });
+      if (!rows || rows.length === 0) throw new ToolError("document not found");
+      return { ...rows[0], ...recordPart(rows[0].content ?? "", offset, size) };
     }
 
     default:
@@ -448,10 +518,10 @@ Deno.serve(async (req: Request) => {
   if (id === undefined) return new Response(null, { status: 202, headers: CORS });
 
   // Уровень доступа проверяется при каждом запросе: смена его администратором действует сразу.
-  let investor = false;
+  let level: InvestorLevel = null;
   if (method === "initialize" || method === "tools/list" || method === "tools/call") {
     try {
-      investor = (await rpc<boolean>("investor_is", { p_user_id: userId })) === true;
+      level = investorLevel(await rpc<string | null>("investor_level", { p_user_id: userId }));
     } catch {
       return rpcError(id, -32603, "Internal error", 500);
     }
@@ -463,8 +533,8 @@ Deno.serve(async (req: Request) => {
       return rpcResult(id, {
         protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: "second-brain", version: "1.3.0" },
-        instructions: investor ? INVESTOR_INSTRUCTIONS :
+        serverInfo: { name: "second-brain", version: "1.4.0" },
+        instructions: level !== null ? investorInstructions(level) :
           "Второй мозг команды: записи сессий Claude Code и Codex по всем проектам, заметки и документы. " +
           "В начале работы над проектом вызови project_context, чтобы узнать прошлые решения и открытые задачи. " +
           "Перед ответом на вопрос о прошлой работе ищи через search или list_knowledge. " +
@@ -476,7 +546,7 @@ Deno.serve(async (req: Request) => {
       return rpcResult(id, {});
 
     case "tools/list":
-      return rpcResult(id, { tools: toolsFor(TOOLS, investor) });
+      return rpcResult(id, { tools: toolList(level) });
 
     case "tools/call": {
       const name = typeof params.name === "string" ? params.name : "";
@@ -484,7 +554,7 @@ Deno.serve(async (req: Request) => {
         ? params.arguments as Record<string, unknown>
         : {};
       try {
-        const result = investor ? await callInvestorTool(userId, name, args) : await callTool(userId, name, args);
+        const result = level !== null ? await callInvestorTool(userId, level, name, args) : await callTool(userId, name, args);
         return rpcResult(id, { content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
       } catch (err) {
         const text = err instanceof ToolError ? err.message : "Внутренняя ошибка сервера.";

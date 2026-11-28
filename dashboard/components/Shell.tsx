@@ -35,7 +35,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     // скрытие вкладок — удобство интерфейса, а права на данные проверяет сервер.
     Promise.all([
       supabase.from("space_members").select("role").eq("space_id", SHARED_SPACE_ID).eq("user_id", userId).maybeSingle(),
-      supabase.from("profiles").select("hidden_tabs, investor").eq("id", userId).maybeSingle(),
+      supabase.from("profiles").select("hidden_tabs, investor, investor_records").eq("id", userId).maybeSingle(),
     ]).then(([member, profile]) => {
       if (!alive) return;
       const role = (member.data?.role as string | undefined) ?? null;
@@ -45,6 +45,7 @@ export default function Shell({ children }: { children: ReactNode }) {
         isAdmin: role === "admin",
         hidden: (profile.data?.hidden_tabs as string[] | undefined) ?? [],
         investor: profile.data?.investor === true,
+        investorRecords: profile.data?.investor === true && profile.data?.investor_records === true,
       });
     });
     return () => {
@@ -61,7 +62,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   if (access.investor) {
     return (
       <main className="main" style={{ margin: "0 auto", maxWidth: 760 }}>
-        <InvestorHome />
+        <InvestorHome records={access.investorRecords} />
         <p className="muted small" style={{ marginTop: 32 }}>
           {session.user.email}{" · "}
           <button type="button" className="quiet" onClick={() => supabase.auth.signOut()}>Выйти</button>

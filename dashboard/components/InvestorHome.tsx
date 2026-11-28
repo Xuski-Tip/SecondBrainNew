@@ -7,7 +7,7 @@ import { useLoad } from "@/lib/useLoad";
 type Project = { name: string; records: number; last_activity_at: string | null };
 
 // Единственная страница инвестора: какие проекты ему открыты и как спрашивать о них в Claude.
-export default function InvestorHome() {
+export default function InvestorHome({ records }: { records: boolean }) {
   const projects = useLoad(() => tool<Project[]>("list_projects"), []);
 
   return (
@@ -48,8 +48,9 @@ export default function InvestorHome() {
         <li>В новом чате спросите, например: «Как идёт работа над проектами?»</li>
       </ol>
       <p className="muted small">
-        Claude видит пересказ работы: что сделано, какие решения приняты, какие задачи записаны. Исходный код и переписка
-        разработчиков вам не показываются.
+        {records
+          ? "Claude видит пересказ работы и полный текст записей по вашим проектам: что сделано, какие решения приняты, какие задачи записаны."
+          : "Claude видит пересказ работы: что сделано, какие решения приняты, какие задачи записаны. Исходный код и переписка разработчиков вам не показываются."}
       </p>
     </>
   );
