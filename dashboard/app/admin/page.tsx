@@ -93,7 +93,7 @@ export default function AdminPage() {
           <input type="email" required autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} />
         </label>
         <label>
-          Временный пароль, от 8 символов
+          Пароль, от 8 символов
           <input type="text" required minLength={8} maxLength={72} autoComplete="off" value={password}
             onChange={(e) => setPassword(e.target.value)} />
         </label>
@@ -104,8 +104,8 @@ export default function AdminPage() {
           </select>
         </label>
         <p className="muted small" style={{ margin: 0 }}>
-          Письмо не отправляется: передайте человеку email и пароль сами. После входа он сменит пароль в разделе
-          «Агенты и настройки».
+          Письмо не отправляется: передайте человеку email и пароль сами. Сменить пароль позже можно здесь же,
+          в карточке пользователя.
         </p>
         <div><button type="submit" className="primary" disabled={busy}>Создать пользователя</button></div>
       </form>

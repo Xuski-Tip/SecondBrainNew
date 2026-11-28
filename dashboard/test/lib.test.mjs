@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
-import { TABS, tabOf } from "../lib/access.ts";
+import { firstOpen, isAdminOnly, TABS, tabOf } from "../lib/access.ts";
 import { agentText, desktopInvoke, syncMessage } from "../lib/desktop.ts";
 import { ago, plural, sourceColor, sourceLabel } from "../lib/format.ts";
 
@@ -60,8 +60,21 @@ describe("tabOf", () => {
     assert.equal(tabOf("/new"), "new");
   });
 
-  it("настройки, поиск и управление пользователями скрыть нельзя", () => {
+  it("настройки, поиск и управление пользователями в список скрываемых не входят", () => {
     for (const page of ["/settings", "/search", "/admin"]) assert.equal(tabOf(page), null);
+  });
+
+  it("настройки и управление пользователями открыты только администратору", () => {
+    for (const page of ["/settings", "/admin", "/admin/что-то"]) assert.equal(isAdminOnly(page), true);
+    for (const page of ["/", "/records", "/search", "/settings-old", "/administrator"]) assert.equal(isAdminOnly(page), false);
+  });
+
+  it("закрытый раздел ведёт на первый открытый, а не на настройки", () => {
+    const all = TABS.map((tab) => tab.key);
+    assert.equal(firstOpen({ isAdmin: false, hidden: [] }), "/");
+    assert.equal(firstOpen({ isAdmin: false, hidden: ["overview", "graph"] }), "/projects");
+    assert.equal(firstOpen({ isAdmin: false, hidden: all }), null);
+    assert.equal(firstOpen({ isAdmin: true, hidden: all }), "/settings");
   });
 
   it("список скрываемых разделов совпадает с тем, что принимает сервер", () => {
