@@ -1,0 +1,22 @@
+# зависимости и сборка
+node_modules/
+.next/
+dist/
+out/
+next-env.d.ts
+*.tsbuildinfo
+
+# локальные настройки и секреты: в репозиторий не попадают никогда
+.env
+.env.*
+.vercel/
+.claude/settings.local.json
+*.pem
+*service-account*.json
+second-brain-*.json
+
+# старый статический сайт, заменён папкой dashboard
+web/
+
+# служебные файлы командной строки Supabase
+supabase/.temp/

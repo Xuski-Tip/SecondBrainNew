@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { describe, it } from "node:test";
+import { maskSecrets as collectorMask } from "../../collector/second-brain-collector.mjs";
+import { excerpt, parseCard } from "../functions/_shared/card.ts";
+import { fileName, safeName, toMarkdown } from "../functions/_shared/markdown.ts";
+import { MASK, chunkText, maskSecrets } from "../functions/_shared/text.ts";
+
+// Поддельные секреты собираются из частей, чтобы сканеры секретов не приняли тесты за утечку.
+const samples = [
+  "OPENAI_API_KEY=sk-" + "proj-" + "a1B2c3D4e5F6g7H8i9J0k1L2",
+  'token: "gh' + "p_" + "A".repeat(36) + '"',
+  "Authorization: Bearer abcDEF123456789012345678",
+  "postgres://admin:Sup3rS3cret!@db.example.com:5432/app",
+  "пароль = qwerty12345",
+  "-----BEGIN RSA " + "PRIVATE KEY-----\nMIIabc\n-----END RSA " + "PRIVATE KEY-----",
+  "Обычный текст про токены и пароли без значений",
+  'const token: string | null = null; password: $("x").value',
+];
+
+describe("maskSecrets на сервере", () => {
+  it("скрывает секрет и сохраняет окружение", () => {
+    assert.deepEqual(maskSecrets("ключ PAYMENT_SECRET_KEY=zzTestOnly1234567890 в .env"),
+      { text: `ключ PAYMENT_SECRET_KEY=${MASK} в .env`, masked: 1 });
+  });
+
+  it("совпадает с маскировкой сборщика на одних и тех же строках", () => {
+    // Сервер повторяет работу сборщика; если списки шаблонов разойдутся, тест это покажет.
+    for (const sample of samples) assert.deepEqual(maskSecrets(sample), collectorMask(sample), sample.slice(0, 30));
+  });
+});
+
+describe("chunkText", () => {
+  it("склеивает короткие абзацы в один фрагмент", () => {
+    assert.deepEqual(chunkText("Первый абзац.\n\nВторой абзац."), ["Первый абзац.\n\nВторой абзац."]);
+  });
+
+  it("не превышает размер и режет длинный абзац по границе слова", () => {
+    const chunks = chunkText("слово ".repeat(700), 1_200);
+    assert.ok(chunks.length >= 3);
+    for (const chunk of chunks) {
+      assert.ok(chunk.length <= 1_200);
+      assert.ok(!chunk.startsWith("лово") && !chunk.endsWith("сло"), "слово разрезано посередине");
+    }
+    assert.equal(chunks.join(" ").split(" ").length, 700);
+  });
+
+  it("начинает новый фрагмент, когда следующий абзац не помещается", () => {
+    const chunks = chunkText(`${"а".repeat(80)}\n\n${"б".repeat(80)}`, 100);
+    assert.deepEqual(chunks.map((chunk) => chunk[0]), ["а", "б"]);
+  });
+
+  it("на пустом тексте возвращает пустой список", () => {
+    assert.deepEqual(chunkText("  \n\n  "), []);
+  });
+});
+
+describe("parseCard", () => {
+  const good = {
+    title: " Оплата через вебхуки ", summary: " Подключили оплату. ", questions: ["Почему вебхуки?", 5, ""],
+    keywords: ["эквайринг", "вебхуки"], decisions: ["Используем вебхуки"], tasks: [], fixes: ["Заменили пакет"],
+  };
+
+  it("берёт ожидаемые поля, обрезает пробелы и отбрасывает не-строки", () => {
+    assert.deepEqual(parseCard(JSON.stringify(good), "запасной"), {
+      title: "Оплата через вебхуки", summary: "Подключили оплату.", questions: ["Почему вебхуки?"],
+      keywords: ["эквайринг", "вебхуки"], decisions: ["Используем вебхуки"], tasks: [], fixes: ["Заменили пакет"],
+    });
+  });
+
+  it("находит JSON внутри пояснений и блока кода", () => {
+    const card = parseCard("Вот карточка:\n```json\n" + JSON.stringify(good) + "\n```\nГотово.", "запасной");
+    assert.equal(card.summary, "Подключили оплату.");
+  });
+
+  it("подставляет исходный заголовок, если модель его не дала", () => {
+    assert.equal(parseCard(JSON.stringify({ summary: "текст" }), "запасной").title, "запасной");
+  });
+
+  it("ограничивает число и длину элементов", () => {
+    const card = parseCard(JSON.stringify({
+      summary: "с".repeat(5_000), keywords: Array.from({ length: 40 }, (_, i) => `слово${i}`), decisions: ["р".repeat(1_000)],
+    }), "t");
+    assert.equal(card.summary.length, 1_500);
+    assert.equal(card.keywords.length, 15);
+    assert.equal(card.decisions[0].length, 400);
+  });
+
+  it("отклоняет ответ без JSON и без пересказа", () => {
+    assert.throws(() => parseCard("Извините, не могу.", "t"), /no JSON/);
+    assert.throws(() => parseCard(JSON.stringify({ title: "только заголовок" }), "t"), /no summary/);
+    assert.throws(() => parseCard("{ не json }", "t"));
+  });
+});
+
+describe("excerpt", () => {
+  it("короткий текст отдаёт целиком, от длинного оставляет начало и конец", () => {
+    assert.equal(excerpt("коротко"), "коротко");
+    const long = "Н".repeat(10_000) + "С".repeat(20_000) + "К".repeat(10_000);
+    const cut = excerpt(long);
+    assert.ok(cut.length < long.length);
+    assert.ok(cut.startsWith("Н") && cut.endsWith("К"));
+    assert.match(cut, /середина пропущена/);
+  });
+});
+
+describe("файлы для Google Drive", () => {
+  const doc = {
+    doc_id: "11111111-2222-3333-4444-555555555555", title: 'Оплата: "вебхуки" / опрос?', content: "Полный текст записи.",
+    source: "claude_code", at: "2026-11-20T10:03:00+00:00", file_id: null, project_id: "p1", project_name: "demo-shop",
+    project_folder: null, summary: "Подключили оплату.", questions: ["Почему вебхуки?"], keywords: ["эквайринг", "вебхуки"],
+    atoms: [{ kind: "fix", content: "Заменили пакет" }, { kind: "decision", content: "Используем вебхуки" }],
+  };
+
+  it("делает имя, допустимое в Windows", () => {
+    assert.equal(safeName('a/b\\c:d*e?f"g<h>i|j'), "a b c d e f g h i j");
+    assert.equal(safeName("   "), "Без названия");
+    assert.equal(safeName("я".repeat(300)).length, 120);
+    assert.equal(fileName(doc), "2026-11-20 Оплата вебхуки опрос.md");
+  });
+
+  it("пишет шапку, карточку, знания по видам и полный текст", () => {
+    const markdown = toMarkdown(doc);
+    assert.match(markdown, /^---\ntitle: "Оплата: \\"вебхуки\\" \/ опрос\?"\nproject: "demo-shop"\nsource: "Claude Code"\ndate: 2026-11-20\n/);
+    assert.match(markdown, /record: https:\/\/.+\/records\/11111111-2222-3333-4444-555555555555\n---/);
+    assert.match(markdown, /## Кратко\n\nПодключили оплату\./);
+    assert.match(markdown, /## Ключевые слова\n\nэквайринг, вебхуки/);
+    assert.match(markdown, /## На какие вопросы отвечает\n\n- Почему вебхуки\?/);
+    assert.ok(markdown.indexOf("## Решения") < markdown.indexOf("## Исправления"), "решения должны идти раньше исправлений");
+    assert.ok(!markdown.includes("## Задачи"), "пустой раздел не должен появляться");
+    assert.match(markdown, /## Полный текст\n\nПолный текст записи\.\n$/);
+  });
+
+  it("обходится без карточки и проекта", () => {
+    const markdown = toMarkdown({ ...doc, summary: null, questions: null, keywords: null, atoms: [], project_name: null });
+    assert.match(markdown, /project: ""/);
+    assert.ok(!markdown.includes("## Кратко"));
+    assert.match(markdown, /## Полный текст/);
+  });
+});

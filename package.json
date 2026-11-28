@@ -1,0 +1,12 @@
+{
+  "name": "second-brain",
+  "private": true,
+  "description": "Общая память команды: сборщик сессий, серверные функции Supabase и дашборд.",
+  "scripts": {
+    "test": "node --test \"collector/test/*.test.mjs\" \"supabase/tests/*.test.mjs\" \"dashboard/test/*.test.mjs\"",
+    "test:coverage": "node --test --experimental-test-coverage \"collector/test/*.test.mjs\" \"supabase/tests/*.test.mjs\" \"dashboard/test/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}
