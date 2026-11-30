@@ -28,6 +28,10 @@ export function recordPart(content: string, offset: number, size: number) {
   return { content: content.slice(start, end), content_chars_total: content.length, next_offset: end < content.length ? end : null };
 }
 
+// Отказ сборщику, когда администратор выключил пользователю синхронизацию. Сборщики узнают отказ
+// по этому тексту: останавливаются и не помечают сессии отправленными.
+export const SYNC_DISABLED = "sync disabled";
+
 // Адрес сервера в том виде, в каком его вставляют в коннектор. Клиент сверяет его с полем resource буква в букву.
 export function mcpUrl(supabaseUrl: string): string {
   return `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/mcp`;

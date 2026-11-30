@@ -17,6 +17,7 @@ type User = {
   records: number;
   investor: boolean;
   project_ids: string[];
+  sync_enabled: boolean;
 };
 
 type Project = { id: string; name: string; records: number };
@@ -38,6 +39,7 @@ export default function AdminPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("editor");
+  const [sync, setSync] = useState(true);
   const [passwords, setPasswords] = useState<Record<string, string>>({});
 
   const loaded = useLoad(() => adminCall<{ users: User[]; projects: Project[] }>("list"), [version]);
@@ -63,15 +65,24 @@ export default function AdminPage() {
 
   async function create(event: FormEvent) {
     event.preventDefault();
-    if (await run("create", { email: email.trim(), password, role }, `Пользователь ${email.trim()} создан.`)) {
+    // Инвестор сессий не отправляет вовсе, поэтому выключатель к нему не относится.
+    const payload = { email: email.trim(), password, role, sync: role === INVESTOR ? true : sync };
+    if (await run("create", payload, `Пользователь ${email.trim()} создан.`)) {
       setEmail("");
       setPassword("");
+      setSync(true);
     }
   }
 
   function toggleTab(user: User, key: string) {
     const hidden = user.hidden_tabs.includes(key) ? user.hidden_tabs.filter((tab) => tab !== key) : [...user.hidden_tabs, key];
     run("set_tabs", { user_id: user.id, hidden_tabs: hidden }, `Вкладки для ${user.email} обновлены.`);
+  }
+
+  function toggleSync(user: User) {
+    const enabled = !user.sync_enabled;
+    run("set_sync", { user_id: user.id, enabled },
+      `Синхронизация для ${user.email} ${enabled ? "включена" : "выключена: новые сессии в базу не попадут"}.`);
   }
 
   function toggleProject(user: User, id: string) {
@@ -117,6 +128,12 @@ export default function AdminPage() {
             {Object.entries(LEVELS).map(([id, label]) => <option key={id} value={id}>{label} — {ROLE_HELP[id]}</option>)}
           </select>
         </label>
+        {role !== INVESTOR && (
+          <label className="check">
+            <input type="checkbox" checked={sync} onChange={(e) => setSync(e.target.checked)} />
+            Отправлять сессии этого человека в базу
+          </label>
+        )}
         <p className="muted small" style={{ margin: 0 }}>
           Письмо не отправляется: передайте человеку email и пароль сами. Сменить пароль позже можно здесь же,
           в карточке пользователя.
@@ -179,6 +196,14 @@ export default function AdminPage() {
                 )}
               </div>
 
+              {!user.investor && (
+                <label className="check" style={{ marginTop: 14 }}>
+                  <input type="checkbox" disabled={busy} checked={user.sync_enabled} onChange={() => toggleSync(user)} />
+                  Отправлять сессии в базу
+                  {!user.sync_enabled && <span className="muted small"> — выключено, сессии этого человека не принимаются</span>}
+                </label>
+              )}
+
               <form onSubmit={(e) => setUserPassword(e, user)} className="line" style={{ marginTop: 14, maxWidth: 520 }}>
                 <input type="text" required minLength={8} maxLength={72} autoComplete="off" placeholder="Новый пароль, от 8 символов"
                   aria-label={`Новый пароль для ${user.email}`} value={passwords[user.id] ?? ""}
@@ -190,6 +215,19 @@ export default function AdminPage() {
           );
         })}
       </div>
+
+      <h2>Синхронизация</h2>
+      <p>
+        Приложение SBRezat раз в 15 минут отправляет в базу рабочие сессии человека целиком. Снимите галочку
+        «Отправлять сессии в базу», и база перестанет принимать его сессии: сервер откажет, а приложение не станет
+        их отправлять. Читать базу и спрашивать её через агента человек сможет, как и раньше.
+      </p>
+      <p className="muted small">
+        Выключатель действует сразу и на всех компьютерах человека. Уже сохранённые записи он не удаляет, и заметки,
+        которые агент сохраняет по просьбе человека, по-прежнему попадают в базу. Сделанное при снятой галочке
+        в базу не попадёт и после её возврата: отправляться будут новые сессии и те прежние, что человек продолжил, —
+        продолжившаяся сессия уходит целиком.
+      </p>
 
       <h2>Инвесторы</h2>
       <p>

@@ -71,6 +71,13 @@ function role(body: Record<string, unknown>): string {
   return value;
 }
 
+// Выключатель синхронизации: только явные true или false, чтобы опечатка в запросе не открыла приём сессий.
+function flag(body: Record<string, unknown>, key: string): boolean {
+  const value = body[key];
+  if (typeof value !== "boolean") throw new Refused("Некорректный запрос.");
+  return value;
+}
+
 async function applyRole(id: string, newRole: string): Promise<void> {
   if (newRole === INVESTOR) await rpc("admin_set_investor", { p_user_id: id, p_investor: true });
   else await rpc("admin_set_role", { p_user_id: id, p_role: newRole });
@@ -94,6 +101,8 @@ async function handle(action: string, body: Record<string, unknown>, actor: stri
       const email = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
       if (!EMAIL_RE.test(email)) throw new Refused("Укажите правильный email.");
       const newRole = role(body);
+      // Поле необязательное: без него синхронизация включена, как и раньше.
+      const sync = body.sync === undefined ? true : flag(body, "sync");
       const { data, error } = await db.auth.admin.createUser({ email, password: password(body), email_confirm: true });
       if (error || !data.user) {
         if (error?.code === "email_exists" || error?.status === 422) throw new Refused("Пользователь с таким email уже есть.", 409);
@@ -102,9 +111,17 @@ async function handle(action: string, body: Record<string, unknown>, actor: stri
         throw new Error("create failed");
       }
       // Триггер регистрации уже создал профиль, личное хранилище и доступ редактора; ставим нужный уровень.
+      // Выключатель ставится раньше роли: у нового пользователя ещё нет токенов, так что окна,
+      // в которое успела бы уйти сессия, не остаётся.
+      if (!sync) await rpc("admin_set_sync", { p_user_id: data.user.id, p_enabled: false });
       await applyRole(data.user.id, newRole);
       return { user_id: data.user.id };
     }
+
+    // Себе выключатель менять можно: администратор тоже вправе не отправлять свои сессии.
+    case "set_sync":
+      await rpc("admin_set_sync", { p_user_id: userId(body, actor, true), p_enabled: flag(body, "enabled") });
+      return { ok: true };
 
     case "set_role":
       await applyRole(userId(body, actor, false), role(body));

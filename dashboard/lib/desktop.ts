@@ -8,6 +8,8 @@ export type DeviceStatus = {
   sessions: number;
   last_sync: string | null;
   syncing: boolean;
+  // Приложения старше этой настройки поля не присылают.
+  sync_off?: boolean;
   claude: string;
   codex: string;
   autostart: boolean;

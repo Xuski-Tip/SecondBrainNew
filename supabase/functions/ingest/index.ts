@@ -1,9 +1,12 @@
 // Приём записей от сборщика сессий (Claude Code, Codex).
 // POST JSON с заголовком Authorization: Bearer sbr_... (личный токен участника).
+// GET с тем же заголовком отвечает, включена ли пользователю синхронизация: сборщик спрашивает это
+// до отправки, чтобы при выключенной синхронизации текст сессий вообще не покидал компьютер.
 // Секреты маскируются здесь повторно: сборщик делает это у себя, но серверу
 // нельзя полагаться на то, что у всех стоит свежая версия сборщика.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { SYNC_DISABLED } from "../_shared/access.ts";
 import { chunkText, maskSecrets } from "../_shared/text.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -97,8 +100,8 @@ function date(body: Record<string, unknown>, key: string): string | null {
 
 // --- HTTP ---
 Deno.serve(async (req: Request) => {
-  if (req.method !== "POST") {
-    return new Response(null, { status: 405, headers: { Allow: "POST" } });
+  if (req.method !== "POST" && req.method !== "GET") {
+    return new Response(null, { status: 405, headers: { Allow: "GET, POST" } });
   }
 
   const auth = req.headers.get("Authorization") ?? "";
@@ -113,6 +116,15 @@ Deno.serve(async (req: Request) => {
     return reply({ error: "internal error" }, 500);
   }
   if (!userId) return reply({ error: "unauthorized" }, 401);
+
+  // Выключатель администратора проверяется до чтения тела: при отказе текст сессии не разбирается и не сохраняется.
+  const { data: syncEnabled, error: syncError } = await db.rpc("agent_sync_enabled", { p_user_id: userId });
+  if (syncError) {
+    console.error("sync switch lookup failed:", syncError.message);
+    return reply({ error: "internal error" }, 500);
+  }
+  if (req.method === "GET") return reply({ sync: syncEnabled === true });
+  if (syncEnabled !== true) return reply({ error: SYNC_DISABLED }, 403);
 
   const raw = await req.text();
   if (raw.length > MAX_BODY_CHARS) return reply({ error: "request too large" }, 413);
