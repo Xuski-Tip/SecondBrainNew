@@ -123,7 +123,7 @@ async function runExport(deadline: number) {
 
     let root = await rpc<string | null>("drive_setting_get", { p_key: "root_folder_id" });
     if (!root || !(await folderAlive(token, root))) {
-      root = await createFolder(token, "Second Brain", null);
+      root = await createFolder(token, "SBRezat", null);
       await rpc("drive_setting_set", { p_key: "root_folder_id", p_value: root });
     }
 

@@ -1,4 +1,4 @@
-// MCP-сервер Second Brain (Streamable HTTP, JSON-ответы без SSE).
+// MCP-сервер SBRezat (Streamable HTTP, JSON-ответы без SSE).
 // Аутентификация: заголовок Authorization: Bearer с одним из двух значений:
 //   sbr_...  — личный токен (выпускается функцией public.create_api_token), так ходят Claude Code и Codex;
 //   JWT      — сессия Supabase: сайт и коннекторы (Claude и другие клиенты), вошедшие через Supabase Auth.
@@ -525,9 +525,9 @@ Deno.serve(async (req: Request) => {
       return rpcResult(id, {
         protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : SUPPORTED_PROTOCOLS[0],
         capabilities: { tools: {} },
-        serverInfo: { name: "second-brain", version: "1.4.0" },
+        serverInfo: { name: "SBRezat", version: "1.4.0" },
         instructions: investor ? INVESTOR_INSTRUCTIONS :
-          "Второй мозг команды: записи сессий Claude Code и Codex по всем проектам, заметки и документы. " +
+          "SBRezat — общая память команды: записи сессий Claude Code и Codex по всем проектам, заметки и документы. " +
           "В начале работы над проектом вызови project_context, чтобы узнать прошлые решения и открытые задачи. " +
           "Перед ответом на вопрос о прошлой работе ищи через search или list_knowledge. " +
           "Важные новые факты и решения сохраняй через save_note: по умолчанию они попадают в общую базу, видимую всей команде.",

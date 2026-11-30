@@ -108,7 +108,7 @@ export default function Shell({ children }: { children: ReactNode }) {
     <AccessContext.Provider value={access}>
       <div className="shell">
         <aside className="side">
-          <Link href={fallback ?? "/"} className="brand">Второй мозг</Link>
+          <Link href={fallback ?? "/"} className="brand">SBRezat</Link>
           {canSearch && (
             <form onSubmit={search} role="search">
               <input

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Сборщик Second Brain: читает сессии Claude Code и Codex с этого компьютера,
+// Сборщик SBRezat: читает сессии Claude Code и Codex с этого компьютера,
 // скрывает секреты и отправляет в общую базу знаний команды.
 // Нужен только Node.js 18+, зависимостей нет.
 //
@@ -666,7 +666,7 @@ $graphics.Dispose()
 
 $icon = New-Object System.Windows.Forms.NotifyIcon
 $icon.Icon = [System.Drawing.Icon]::FromHandle($bitmap.GetHicon())
-$icon.Text = 'Второй мозг'
+$icon.Text = 'SBRezat'
 $icon.Visible = $true
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -691,9 +691,9 @@ $syncItem.Add_Click({
     $script:proc = [System.Diagnostics.Process]::Start($info)
     $syncItem.Enabled = $false
     $syncItem.Text = 'Синхронизация идёт…'
-    $icon.Text = 'Второй мозг: синхронизация…'
+    $icon.Text = 'SBRezat: синхронизация…'
   } catch {
-    $icon.ShowBalloonTip(5000, 'Второй мозг', 'Не удалось запустить сборщик: не найден Node.js.', 'Error')
+    $icon.ShowBalloonTip(5000, 'SBRezat', 'Не удалось запустить сборщик: не найден Node.js.', 'Error')
   }
 })
 $openItem.Add_Click({ Start-Process $site })
@@ -720,7 +720,7 @@ $timer.Add_Tick({
     $script:proc = $null
     $syncItem.Enabled = $true
     $syncItem.Text = 'Синхронизировать сейчас'
-    $icon.Text = 'Второй мозг'
+    $icon.Text = 'SBRezat'
     $statusItem.Text = Get-StatusText
     $line = Get-LastRun
     $text = 'Готово.'
@@ -728,7 +728,7 @@ $timer.Add_Tick({
     if ($text.Length -gt 200) { $text = $text.Substring(0, 200) }
     $kind = 'Info'
     if ($failed) { $kind = 'Warning' }
-    $icon.ShowBalloonTip(5000, 'Второй мозг', $text, $kind)
+    $icon.ShowBalloonTip(5000, 'SBRezat', $text, $kind)
   }
   $script:ticks += 1
   if ($script:ticks % 60 -eq 0 -and -not $script:proc) { $statusItem.Text = Get-StatusText }
@@ -767,7 +767,7 @@ function tray() {
 
   execFileSync("reg", ["add", TRAY_RUN_KEY, "/v", TRAY_RUN_NAME, "/t", "REG_SZ", "/d", `wscript.exe "${launcher}"`, "/f"], { stdio: "pipe" });
   spawn("wscript.exe", [launcher], { detached: true, stdio: "ignore" }).unref();
-  console.log("Значок «Второй мозг» запущен рядом с часами и будет появляться при входе в Windows.");
+  console.log("Значок «SBRezat» запущен рядом с часами и будет появляться при входе в Windows.");
   console.log("Если его не видно, нажмите стрелку «Показать скрытые значки» слева от часов.");
 }
 

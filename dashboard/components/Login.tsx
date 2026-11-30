@@ -51,7 +51,7 @@ export default function Login() {
 
   return (
     <main className="login">
-      <h1>Второй мозг</h1>
+      <h1>SBRezat</h1>
       <p className="muted">
         {connecting
           ? "Войдите, чтобы подключить базу к Claude. Используйте email и пароль, которые вам выдали."
