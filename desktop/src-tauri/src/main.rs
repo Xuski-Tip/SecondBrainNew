@@ -27,6 +27,8 @@ const LOGIN_PAGE: &str = "tauri://localhost/index.html";
 #[derive(Default)]
 struct AppState {
     syncing: AtomicBool,
+    /// Сервер ответил, что администратор выключил синхронизацию для этой учётной записи.
+    sync_off: AtomicBool,
     /// Сессия, полученная при входе: один раз передаётся окну с сайтом, чтобы не входить дважды.
     pending_session: Mutex<Option<api::Session>>,
     status_item: Mutex<Option<MenuItem<Wry>>>,
@@ -40,6 +42,7 @@ struct Status {
     sessions: usize,
     last_sync: Option<String>,
     syncing: bool,
+    sync_off: bool,
     claude: String,
     codex: String,
     autostart: bool,
@@ -64,6 +67,7 @@ fn status_of(app: &AppHandle) -> Status {
         sessions,
         last_sync,
         syncing: state.syncing.load(Ordering::SeqCst),
+        sync_off: state.sync_off.load(Ordering::SeqCst),
         claude: profile.claude,
         codex: profile.codex,
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
@@ -73,6 +77,9 @@ fn status_of(app: &AppHandle) -> Status {
 fn tray_status_text(status: &Status) -> String {
     if !status.signed_in {
         return "Вход не выполнен".into();
+    }
+    if status.sync_off {
+        return "Синхронизация выключена администратором".into();
     }
     match &status.last_sync {
         // Время в журнале записано по Гринвичу; в меню показываем местное.
@@ -105,6 +112,10 @@ fn run_sync(app: &AppHandle) -> Option<SyncStats> {
     }
     refresh_tray(app);
     let stats = sync::run(&paths, &token);
+    // Запуск, оборванный сбоем связи, ничего не говорит о выключателе: прежняя отметка остаётся.
+    if stats.disabled || stats.stopped.is_none() {
+        state.sync_off.store(stats.disabled, Ordering::SeqCst);
+    }
     state.syncing.store(false, Ordering::SeqCst);
     refresh_tray(app);
     Some(stats)
@@ -280,6 +291,7 @@ fn sign_out(app: AppHandle, state: State<'_, AppState>) {
     store::delete_secret(store::COLLECTOR_TOKEN);
     store::delete_secret(store::AGENT_TOKEN);
     *state.pending_session.lock().unwrap() = None;
+    state.sync_off.store(false, Ordering::SeqCst);
     if let Some(home) = dirs::home_dir() {
         agents::disconnect(&home);
     }
@@ -381,6 +393,7 @@ mod tests {
             sessions,
             last_sync: last_sync.map(str::to_string),
             syncing: false,
+            sync_off: false,
             claude: String::new(),
             codex: String::new(),
             autostart: false,
@@ -407,5 +420,7 @@ mod tests {
         let line = tray_status_text(&status(true, 36, Some("2026-11-27T07:12:42.221Z")));
         assert!(line.starts_with("Сессий в базе: 36 · "), "{line}");
         assert_eq!(tray_status_text(&status(true, 3, Some("не дата"))), "Сессий в базе: 3");
+        let off = Status { sync_off: true, ..status(true, 36, Some("2026-11-27T07:12:42.221Z")) };
+        assert_eq!(tray_status_text(&off), "Синхронизация выключена администратором");
     }
 }

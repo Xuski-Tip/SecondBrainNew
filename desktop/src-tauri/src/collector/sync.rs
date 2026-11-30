@@ -15,6 +15,10 @@ use std::time::{Duration, UNIX_EPOCH};
 
 pub const INGEST_URL: &str = "https://zfrtaexjofgxkzhqgrmz.supabase.co/functions/v1/ingest";
 
+/// Текст отказа сервера, когда администратор выключил пользователю синхронизацию.
+const SYNC_DISABLED: &str = "sync disabled";
+pub const DISABLED_NOTE: &str = "Синхронизация выключена администратором: сессии с этого компьютера не отправляются.";
+
 #[derive(Debug, Default, Clone, Serialize)]
 pub struct SyncStats {
     pub sent: usize,
@@ -25,6 +29,8 @@ pub struct SyncStats {
     pub masked: usize,
     /// Причина, по которой запуск остановился раньше времени; `None`, если дошёл до конца.
     pub stopped: Option<String>,
+    /// Администратор выключил синхронизацию: ничего не отправлено.
+    pub disabled: bool,
 }
 
 impl SyncStats {
@@ -164,8 +170,11 @@ pub fn machine_name() -> String {
     std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "unknown".into())
 }
 
+#[derive(Debug, PartialEq)]
 enum Outcome {
     Accepted,
+    /// Администратор выключил синхронизацию: отправлять дальше нельзя.
+    Disabled,
     /// Сервер отказал именно этой записи; повтор не поможет, пока файл не изменится.
     Rejected(String),
     BadToken,
@@ -194,16 +203,62 @@ fn send(client: &reqwest::blocking::Client, token: &str, body: String) -> Outcom
             .json::<Value>()
             .ok()
             .and_then(|body| body.get("error").and_then(Value::as_str).map(str::to_string));
-        return match status {
-            200 => Outcome::Accepted,
-            401 => Outcome::BadToken,
-            // 403 без нашего текста ошибки — ответ защитного фильтра перед сервером.
-            403 if detail.is_none() => Outcome::Rejected("не принято защитным фильтром перед сервером".into()),
-            400 | 403 | 413 => Outcome::Rejected(format!("{status} {}", detail.unwrap_or_default())),
-            other => Outcome::Unavailable(format!("ошибка сервера {other}")),
-        };
+        return classify(status, detail);
     }
     Outcome::Unavailable("сервер просит подождать".into())
+}
+
+fn classify(status: u16, detail: Option<String>) -> Outcome {
+    match status {
+        200 => Outcome::Accepted,
+        401 => Outcome::BadToken,
+        403 if detail.as_deref() == Some(SYNC_DISABLED) => Outcome::Disabled,
+        // 403 без нашего текста ошибки — ответ защитного фильтра перед сервером.
+        403 if detail.is_none() => Outcome::Rejected("не принято защитным фильтром перед сервером".into()),
+        400 | 403 | 413 => Outcome::Rejected(format!("{status} {}", detail.unwrap_or_default())),
+        other => Outcome::Unavailable(format!("ошибка сервера {other}")),
+    }
+}
+
+/// Ответ сервера на вопрос «включена ли синхронизация». Запрет — только явный ответ `sync: false`:
+/// если сервер не ответил или ответил непонятно, решение остаётся за ним при самой отправке.
+fn allowed_by(status: u16, body: &Value) -> bool {
+    !(status == 200 && body.get("sync").and_then(Value::as_bool) == Some(false))
+}
+
+/// Спрашивает сервер до отправки, чтобы при выключенной синхронизации текст сессий не покидал компьютер.
+fn sync_allowed(client: &reqwest::blocking::Client, token: &str) -> bool {
+    match client.get(INGEST_URL).bearer_auth(token).send() {
+        Ok(response) => {
+            let status = response.status().as_u16();
+            allowed_by(status, &response.json::<Value>().unwrap_or(Value::Null))
+        }
+        Err(_) => true,
+    }
+}
+
+/// Пока синхронизация выключена, сессии помечаются просмотренными без отправки:
+/// сделанное в это время не уйдёт в базу и после того, как синхронизацию снова включат.
+fn skip_all(paths: &Paths, state: &mut Value) {
+    for (file, _) in list_files(paths) {
+        if let Some(current) = stamp(&file) {
+            state["files"][file.to_string_lossy().as_ref()] = json!(current);
+        }
+    }
+    let _ = write_json(&paths.state(), state);
+}
+
+fn finish_disabled(paths: &Paths, state: &mut Value, mut stats: SyncStats) -> SyncStats {
+    skip_all(paths, state);
+    stats.disabled = true;
+    stats.stopped = Some(DISABLED_NOTE.into());
+    // Запуск повторяется каждые 15 минут: одну и ту же строку в журнал подряд не пишем.
+    let already = fs::read_to_string(paths.log())
+        .is_ok_and(|text| text.lines().last().is_some_and(|line| line.ends_with(DISABLED_NOTE)));
+    if !already {
+        log_line(paths, DISABLED_NOTE);
+    }
+    stats
 }
 
 /// Отправляет всё новое и изменившееся. Состояние сохраняется после каждого файла,
@@ -222,8 +277,12 @@ pub fn run(paths: &Paths, token: &str) -> SyncStats {
     if !state.get("files").is_some_and(Value::is_object) {
         state = json!({ "files": {} });
     }
+    if !sync_allowed(&client, token) {
+        return finish_disabled(paths, &mut state, stats);
+    }
     let excluded = exclusions(paths);
     let machine = machine_name();
+    let mut disabled = false;
 
     for (file, parse) in list_files(paths) {
         let key = file.to_string_lossy().into_owned();
@@ -260,6 +319,11 @@ pub fn run(paths: &Paths, token: &str) -> SyncStats {
                 stats.sent += 1;
                 mark_done(&mut state);
             }
+            // Выключили, пока шла отправка: останавливаемся, эта и остальные сессии не уходят.
+            Outcome::Disabled => {
+                disabled = true;
+                break;
+            }
             Outcome::Rejected(reason) => {
                 stats.failed += 1;
                 mark_done(&mut state);
@@ -279,6 +343,9 @@ pub fn run(paths: &Paths, token: &str) -> SyncStats {
         std::thread::sleep(Duration::from_millis(300));
     }
 
+    if disabled {
+        return finish_disabled(paths, &mut state, stats);
+    }
     if let Some(reason) = &stats.stopped {
         log_line(paths, reason);
     }
@@ -350,6 +417,49 @@ mod tests {
         fs::write(paths.state(), r#"{"files":{"a.jsonl":"1:2","b.jsonl":"3:4"}}"#).unwrap();
         fs::write(paths.log(), "2026-11-27T07:12:42.221Z Отправлено: 1, без изменений: 35\n2026-11-27T07:30:00.000Z Отклонено (403): x.jsonl\n").unwrap();
         assert_eq!(local_status(&paths), (2, Some("2026-11-27T07:12:42.221Z".into())));
+    }
+
+    #[test]
+    fn server_refusals_are_told_apart() {
+        assert_eq!(classify(200, None), Outcome::Accepted);
+        assert_eq!(classify(401, Some("unauthorized".into())), Outcome::BadToken);
+        assert_eq!(classify(403, Some("sync disabled".into())), Outcome::Disabled);
+        assert!(matches!(classify(403, None), Outcome::Rejected(reason) if reason.contains("фильтром")));
+        assert!(matches!(classify(403, Some("no write access to this space".into())), Outcome::Rejected(_)));
+        assert!(matches!(classify(413, Some("request too large".into())), Outcome::Rejected(_)));
+        assert!(matches!(classify(500, None), Outcome::Unavailable(_)));
+    }
+
+    #[test]
+    fn only_an_explicit_answer_turns_sync_off() {
+        assert!(!allowed_by(200, &json!({ "sync": false })));
+        assert!(allowed_by(200, &json!({ "sync": true })));
+        // Прежний сервер не знает такого запроса, а сбой связи не повод молча перестать собирать.
+        assert!(allowed_by(405, &Value::Null));
+        assert!(allowed_by(500, &json!({ "sync": false })));
+        assert!(allowed_by(200, &json!({ "sync": "false" })));
+    }
+
+    #[test]
+    fn disabled_sync_marks_sessions_seen_without_sending_and_logs_once() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = paths_in(root.path());
+        fs::create_dir_all(paths.claude.join("proj-a")).unwrap();
+        let file = paths.claude.join("proj-a").join("one.jsonl");
+        fs::write(&file, "{}").unwrap();
+
+        let mut state = json!({ "files": {} });
+        let stats = finish_disabled(&paths, &mut state, SyncStats::default());
+        assert!(stats.disabled && stats.sent == 0);
+        assert_eq!(stats.stopped.as_deref(), Some(DISABLED_NOTE));
+        let saved = read_json(&paths.state());
+        assert_eq!(saved["files"][file.to_string_lossy().as_ref()], json!(stamp(&file).unwrap()));
+
+        finish_disabled(&paths, &mut state, SyncStats::default());
+        let log = fs::read_to_string(paths.log()).unwrap();
+        assert_eq!(log.matches(DISABLED_NOTE).count(), 1);
+        // Строки «Отправлено» нет: время последней настоящей синхронизации в меню не меняется.
+        assert!(!log.contains("Отправлено:"));
     }
 
     #[test]

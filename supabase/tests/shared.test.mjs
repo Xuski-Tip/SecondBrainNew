@@ -3,8 +3,8 @@ import fs from "node:fs";
 import { describe, it } from "node:test";
 import { maskSecrets as collectorMask } from "../../collector/second-brain-collector.mjs";
 import {
-  INVESTOR_INSTRUCTIONS, INVESTOR_TOOLS, METADATA_PATH, mcpUrl, RECORD_PART_MAX, recordPart, resourceMetadata, toolsFor,
-  wwwAuthenticate,
+  INVESTOR_INSTRUCTIONS, INVESTOR_TOOLS, METADATA_PATH, mcpUrl, RECORD_PART_MAX, recordPart, resourceMetadata, SYNC_DISABLED,
+  toolsFor, wwwAuthenticate,
 } from "../functions/_shared/access.ts";
 import { excerpt, parseCard } from "../functions/_shared/card.ts";
 import { fileName, safeName, toMarkdown } from "../functions/_shared/markdown.ts";
@@ -201,5 +201,20 @@ describe("доступ инвестора и вход коннектора", () 
     assert.equal(metadata.resource, "https://abc.supabase.co/functions/v1/mcp");
     assert.deepEqual(metadata.authorization_servers, ["https://abc.supabase.co/auth/v1"]);
     assert.equal(wwwAuthenticate(base), `Bearer resource_metadata="https://abc.supabase.co/functions/v1/mcp${METADATA_PATH}"`);
+  });
+});
+
+describe("выключатель синхронизации", () => {
+  it("сервер и оба сборщика узнают отказ по одному и тому же тексту", () => {
+    const read = (relative) => fs.readFileSync(new URL(relative, import.meta.url), "utf8");
+    assert.equal(SYNC_DISABLED, "sync disabled");
+    assert.ok(read("../../collector/second-brain-collector.mjs").includes(`const SYNC_DISABLED = "${SYNC_DISABLED}";`));
+    assert.ok(read("../../desktop/src-tauri/src/collector/sync.rs").includes(`const SYNC_DISABLED: &str = "${SYNC_DISABLED}";`));
+  });
+
+  it("приём проверяет выключатель раньше, чем читает текст сессии", () => {
+    const source = fs.readFileSync(new URL("../functions/ingest/index.ts", import.meta.url), "utf8");
+    const check = source.indexOf('db.rpc("agent_sync_enabled"');
+    assert.ok(check > 0 && check < source.indexOf("await req.text()"));
   });
 });

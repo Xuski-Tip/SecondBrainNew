@@ -398,6 +398,44 @@ async function send(config, record) {
   return { status: 429, body: {} };
 }
 
+// Отказ сервера, когда администратор выключил пользователю синхронизацию.
+const SYNC_DISABLED = "sync disabled";
+const DISABLED_NOTE = "Синхронизация выключена администратором: сессии с этого компьютера не отправляются.";
+
+// Запрет — только явный ответ сервера `sync: false`. Если сервер не ответил или ответил непонятно,
+// решение остаётся за ним при самой отправке.
+export function syncAllowedBy(status, body) {
+  return !(status === 200 && body?.sync === false);
+}
+
+// Спрашивает сервер до отправки, чтобы при выключенной синхронизации текст сессий не покидал компьютер.
+async function syncAllowed(config) {
+  try {
+    const res = await fetch(config.url, {
+      headers: { Authorization: `Bearer ${config.token}` },
+      signal: AbortSignal.timeout(30_000),
+    });
+    return syncAllowedBy(res.status, await res.json().catch(() => null));
+  } catch {
+    return true;
+  }
+}
+
+// Пока синхронизация выключена, сессии помечаются просмотренными без отправки:
+// сделанное в это время не уйдёт в базу и после того, как синхронизацию снова включат.
+function skipAll(state) {
+  for (const { file } of listFiles()) {
+    try {
+      const stat = fs.statSync(file);
+      state.files[file] = `${stat.size}:${Math.round(stat.mtimeMs)}`;
+    } catch {
+      // Файл исчез между просмотром папки и чтением: помечать нечего.
+    }
+  }
+  writeJson(STATE_FILE, state);
+  log(DISABLED_NOTE);
+}
+
 async function sync(args) {
   const dryRun = args.includes("--dry-run");
   const limitArg = args.indexOf("--limit");
@@ -408,6 +446,7 @@ async function sync(args) {
   }
   const state = readJson(STATE_FILE, { files: {} });
   state.files = state.files || {};
+  if (!dryRun && !(await syncAllowed(config))) return skipAll(state);
   const stats = { sent: 0, unchanged: 0, skipped: 0, excluded: 0, failed: 0, masked: 0 };
 
   for (const { file, parse } of listFiles()) {
@@ -459,6 +498,9 @@ async function sync(args) {
     } else if (result.status === 401) {
       writeJson(STATE_FILE, state);
       throw new Error("Сервер не принял токен. Создайте новый на сайте и выполните setup заново.");
+    } else if (result.status === 403 && result.body.error === SYNC_DISABLED) {
+      // Выключили, пока шла отправка: эта и остальные сессии не уходят.
+      return skipAll(state);
     } else if (result.status === 403 && !result.body.error) {
       // Ответ не от нашего сервера, а от защитного фильтра перед ним: текст сессии
       // показался ему атакой. Повтор не поможет, пока файл не изменится.

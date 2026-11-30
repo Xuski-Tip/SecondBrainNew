@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, describe, it } from "node:test";
 import {
-  briefInput, cleanUserText, maskSecrets, normalizeRemote, parseClaude, parseCodex, projectOf, toRecord,
+  briefInput, cleanUserText, maskSecrets, normalizeRemote, parseClaude, parseCodex, projectOf, syncAllowedBy, toRecord,
 } from "../second-brain-collector.mjs";
 
 const MASK = "[СКРЫТО]";
@@ -209,5 +209,17 @@ describe("parseCodex", () => {
       { role: "user", text: "Сделай парсер карточек товаров" },
       { role: "assistant", text: "→ shell: python parse.py\nПарсер готов." },
     ]);
+  });
+});
+
+describe("выключатель синхронизации", () => {
+  it("запрещает отправку только явный ответ сервера", () => {
+    assert.equal(syncAllowedBy(200, { sync: false }), false);
+    assert.equal(syncAllowedBy(200, { sync: true }), true);
+    // Прежний сервер не знает такого запроса, а сбой не повод молча перестать собирать: решит сервер при отправке.
+    assert.equal(syncAllowedBy(405, null), true);
+    assert.equal(syncAllowedBy(500, { sync: false }), true);
+    assert.equal(syncAllowedBy(200, { sync: "false" }), true);
+    assert.equal(syncAllowedBy(200, null), true);
   });
 });

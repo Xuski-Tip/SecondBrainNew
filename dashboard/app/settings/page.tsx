@@ -71,6 +71,12 @@ export default function SettingsPage() {
             Приложение SBRezat уже сделало всё нужное на этом компьютере: выпустило свои токены, подключило агентов
             и раз в 15 минут отправляет новые сессии. Вручную здесь ничего настраивать не нужно.
           </p>
+          {device.status.sync_off && (
+            <p className="note error">
+              Синхронизация для этой учётной записи выключена администратором: сессии с этого компьютера не отправляются.
+              Включить её можно в разделе «Пользователи».
+            </p>
+          )}
           <ul className="rows">
             <li><div className="static"><span>Claude Code</span><span className="muted">{agentText(device.status.claude)}</span></div></li>
             <li><div className="static"><span>Codex</span><span className="muted">{agentText(device.status.codex)}</span></div></li>
