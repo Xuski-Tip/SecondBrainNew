@@ -10,8 +10,9 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   "font-src 'self'",
   "img-src 'self' data:",
+  // googleapis.com — прямая загрузка файлов на общий диск по одноразовой заявке (вкладка Google Drive).
   // Последние два адреса — связь страницы с приложением SBRezat, когда сайт открыт в его окне.
-  `connect-src 'self' https://${SUPABASE_HOST} wss://${SUPABASE_HOST} http://ipc.localhost ipc://localhost`,
+  `connect-src 'self' https://${SUPABASE_HOST} wss://${SUPABASE_HOST} https://www.googleapis.com http://ipc.localhost ipc://localhost`,
   "frame-ancestors 'none'",
   "base-uri 'self'",
   "form-action 'self'",

@@ -193,6 +193,24 @@ dl { margin: 0; }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .empty { padding: 28px 16px; color: var(--muted); }
 
+/* --- Вкладка Google Drive --- */
+.crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 0; font-size: 0.875rem; color: var(--muted); margin-bottom: 10px; }
+.crumbs .sep { margin: 0 8px; opacity: 0.6; }
+.file { display: flex; align-items: center; gap: 14px; padding: 10px 16px; color: var(--muted); }
+.file-main { flex: 1 1 auto; min-width: 0; }
+.file .file-name {
+  display: block; max-width: 100%; padding: 0; border: 0; background: none; text-align: left;
+  color: var(--ink); font-weight: 600; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.file .file-name:hover { color: var(--accent); background: none; }
+.file-actions { flex: none; display: flex; align-items: center; gap: 4px 16px; flex-wrap: wrap; justify-content: flex-end; }
+.file-actions button.quiet { padding-top: 2px; padding-bottom: 2px; }
+.file-actions button.quiet.danger { color: var(--danger); }
+.rows.files.over { outline: 2px dashed var(--focus); outline-offset: 3px; }
+.rows.uploads { margin-bottom: 12px; }
+.rows.uploads .meter { margin: 0 16px 12px; }
+@media (max-width: 620px) { .file { flex-wrap: wrap; } .file-actions { flex-basis: 100%; justify-content: flex-start; padding-left: 34px; } }
+
 /* Плитки подключений: название, состояние словами и цветная точка. */
 .tiles { list-style: none; margin: 0 0 12px; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
 .tile { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px;

@@ -10,6 +10,11 @@ import { excerpt, parseCard } from "../functions/_shared/card.ts";
 import { fileName, safeName, toMarkdown } from "../functions/_shared/markdown.ts";
 import { MASK, chunkText, maskSecrets } from "../functions/_shared/text.ts";
 import { parseSectionId, parseSections } from "../functions/_shared/sections.ts";
+import {
+  allowed, allowedOrigin, attachment, cleanMime, cleanName, cleanSize, exportFormat, isDriveId, itemKind, parseDriveLink,
+  sectionFolderName,
+} from "../functions/_shared/files.ts";
+import { serviceAccountEmail } from "../functions/_shared/google.ts";
 
 // Поддельные секреты собираются из частей, чтобы сканеры секретов не приняли тесты за утечку.
 const samples = [
@@ -244,5 +249,105 @@ describe("разделы в запросах администратора", () =
   it("номер раздела для переноса записи — только существующий", () => {
     assert.equal(parseSectionId(10), 10);
     for (const bad of [0, 11, "3", 3.5, null, undefined, true]) assert.equal(parseSectionId(bad), null, String(bad));
+  });
+});
+
+describe("вкладка Google Drive: кому что можно", () => {
+  const sections = [
+    { id: 2, name: "Продукт", folder_id: "f2", read: true, write: false },
+    { id: 3, name: "Разработка", folder_id: "f3", read: true, write: true },
+    { id: 7, name: "Отчёты и аналитика", folder_id: "f7", read: false, write: false },
+  ];
+
+  it("участник читает открытые разделы, а меняет только там, где дано право", () => {
+    const editor = { role: "editor", sections };
+    assert.equal(allowed(editor, 2, "read"), true);
+    assert.equal(allowed(editor, 2, "write"), false);
+    assert.equal(allowed(editor, 3, "write"), true);
+    assert.equal(allowed(editor, 7, "read"), false);
+    assert.equal(allowed(editor, 9, "read"), false, "раздела нет в списке");
+  });
+
+  it("вне разделов — только администратор", () => {
+    assert.equal(allowed({ role: "editor", sections }, null, "read"), false);
+    assert.equal(allowed({ role: "admin", sections: [] }, null, "write"), true);
+    assert.equal(allowed({ role: "admin", sections: [] }, 7, "write"), true);
+  });
+
+  it("человек вне общей базы не получает ничего, даже если список разделов не пуст", () => {
+    const outsider = { role: null, sections: sections.map((s) => ({ ...s, read: true, write: true })) };
+    for (const id of [2, 3, 7, null]) assert.equal(allowed(outsider, id, "read"), false);
+  });
+});
+
+describe("вкладка Google Drive: входные данные", () => {
+  it("достаёт идентификатор диска из ссылки и отклоняет чужие адреса", () => {
+    const id = "0AExampleSharedDrive9PVA";
+    assert.equal(parseDriveLink(id), id);
+    assert.equal(parseDriveLink(`https://drive.google.com/drive/folders/${id}`), id);
+    assert.equal(parseDriveLink(`  https://drive.google.com/drive/u/1/folders/${id}?usp=sharing `), id);
+    for (const bad of [
+      "", null, 42, "диск", `http://drive.google.com/drive/folders/${id}`, `https://evil.example/drive/folders/${id}`,
+      `https://drive.google.com.evil.example/drive/folders/${id}`, "https://drive.google.com/drive/my-drive",
+    ]) assert.equal(parseDriveLink(bad), null, String(bad));
+  });
+
+  it("идентификатор не может содержать кавычки и пробелы: он подставляется в запрос к Google", () => {
+    assert.equal(isDriveId("1AbC_def-123456"), true);
+    for (const bad of ["a' or '1'='1", "abc def ghi", "short", "", null, "x".repeat(200), "abc/def/ghij"]) {
+      assert.equal(isDriveId(bad), false, String(bad));
+    }
+  });
+
+  it("чистит имя файла и отклоняет опасные", () => {
+    assert.equal(cleanName("  Отчёт за март.pdf "), "Отчёт за март.pdf");
+    for (const bad of ["", "   ", ".", "..", "a/b", "a\\b", "строка\nвторая", "x".repeat(256), null, 5]) {
+      assert.equal(cleanName(bad), null, JSON.stringify(bad));
+    }
+  });
+
+  it("непонятный тип и размер не принимает", () => {
+    assert.equal(cleanMime("Image/PNG"), "image/png");
+    for (const bad of ["", "text/html; charset=x", "pdf", null, "a/b\r\nX-Evil: 1"]) assert.equal(cleanMime(bad), "application/octet-stream");
+    assert.equal(cleanSize(0), 0);
+    assert.equal(cleanSize(1024), 1024);
+    for (const bad of [-1, 1.5, "10", null, 6 * 1024 ** 3, Number.NaN]) assert.equal(cleanSize(bad), null, String(bad));
+  });
+
+  it("прямую загрузку разрешает только со своего сайта", () => {
+    for (const ok of [
+      "https://second-brain-tau-three.vercel.app", "http://localhost:3210",
+      "https://second-brain-abc123-xuskitips-projects.vercel.app",
+    ]) assert.equal(allowedOrigin(ok), ok);
+    for (const bad of [
+      null, "", "https://second-brain-tau-three.vercel.app.evil.example", "http://second-brain-tau-three.vercel.app",
+      "https://evil.example", "http://localhost:3000", "https://second-brain-x-other-team.vercel.app",
+    ]) assert.equal(allowedOrigin(bad), null, String(bad));
+  });
+
+  it("называет папку раздела номером и именем", () => {
+    assert.equal(sectionFolderName(3, "Разработка"), "03 Разработка");
+    assert.equal(sectionFolderName(10, "Входящие"), "10 Входящие");
+  });
+
+  it("документы Google выгружает в обычный формат, остальное отдаёт как есть", () => {
+    assert.equal(itemKind("application/vnd.google-apps.folder"), "folder");
+    assert.equal(itemKind("application/vnd.google-apps.document"), "google");
+    assert.equal(itemKind("application/pdf"), "file");
+    assert.equal(exportFormat("application/vnd.google-apps.document").ext, "pdf");
+    assert.equal(exportFormat("application/vnd.google-apps.spreadsheet").ext, "xlsx");
+    assert.equal(exportFormat("application/vnd.google-apps.form"), null);
+  });
+
+  it("имя для скачивания не ломает заголовок", () => {
+    const header = attachment('Отчёт "итог"\r\nX-Evil: 1.pdf');
+    assert.equal(/[\r\n]/.test(header), false);
+    assert.match(header, /^attachment; filename="[\x20-\x7e]*"; filename\*=UTF-8''[\w%.~-]+$/);
+    assert.ok(decodeURIComponent(header.split("filename*=UTF-8''")[1]).startsWith("Отчёт"));
+  });
+
+  it("адрес сервисного аккаунта читает из ключа, а испорченный ключ не роняет функцию", () => {
+    assert.equal(serviceAccountEmail(JSON.stringify({ client_email: "bot@project.iam.gserviceaccount.com" })), "bot@project.iam.gserviceaccount.com");
+    for (const bad of ["", "не json", "{}", JSON.stringify({ client_email: 5 })]) assert.equal(serviceAccountEmail(bad), null);
   });
 });
