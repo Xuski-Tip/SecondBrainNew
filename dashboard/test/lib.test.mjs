@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { firstOpen, isAdminOnly, TABS, tabOf } from "../lib/access.ts";
 import { isClaudeHost, returnHost } from "../lib/connector.ts";
 import { agentText, agentTone, desktopInvoke, syncMessage } from "../lib/desktop.ts";
+import { downloadName, formatSize, kindLabel, previewType } from "../lib/files.ts";
 import { ago, plural, sourceColor, sourceLabel } from "../lib/format.ts";
 import { PRESETS, SECTIONS, parseSection, presetOf, sectionLabel, toggleRead, toggleWrite } from "../lib/sections.ts";
 import { SECTION_IDS } from "../../supabase/functions/_shared/sections.ts";
@@ -81,7 +82,12 @@ describe("tabOf", () => {
   });
 
   it("список скрываемых разделов совпадает с тем, что принимает сервер", () => {
-    assert.deepEqual(TABS.map((tab) => tab.key), ["overview", "graph", "projects", "records", "new"]);
+    assert.deepEqual(TABS.map((tab) => tab.key), ["overview", "graph", "projects", "records", "drive", "new"]);
+    // Тот же список проверяет база (admin_set_tabs) и серверная функция admin.
+    const sql = fs.readFileSync(new URL("../../supabase/migrations/0015_drive_tab.sql", import.meta.url), "utf8");
+    assert.ok(sql.includes("array['overview', 'graph', 'projects', 'records', 'drive', 'new']"));
+    const admin = fs.readFileSync(new URL("../../supabase/functions/admin/index.ts", import.meta.url), "utf8");
+    assert.ok(admin.includes('const TABS = ["overview", "graph", "projects", "records", "drive", "new"];'));
   });
 });
 
@@ -178,5 +184,37 @@ describe("разделы базы", () => {
     for (const preset of Object.values(PRESETS)) {
       for (const closed of [1, 7, 8, 10]) assert.equal(preset.grants.some((grant) => grant.id === closed), false);
     }
+  });
+});
+
+describe("вкладка Google Drive на сайте", () => {
+  it("показывает размер по-человечески", () => {
+    assert.equal(formatSize(0), "0 Б");
+    assert.equal(formatSize(900), "900 Б");
+    assert.equal(formatSize(1536), "1,5 КБ");
+    assert.equal(formatSize(5 * 1024 * 1024), "5 МБ");
+    assert.equal(formatSize(3 * 1024 ** 3), "3 ГБ");
+    assert.equal(formatSize(null), "");
+  });
+
+  it("в браузере открывает только типы, которые не исполняются", () => {
+    for (const ok of ["application/pdf", "image/png", "IMAGE/JPEG", "text/plain; charset=utf-8"]) assert.ok(previewType(ok), ok);
+    // HTML и SVG открылись бы с правами нашего сайта, поэтому только скачиваются.
+    for (const bad of ["text/html", "image/svg+xml", "application/xhtml+xml", "application/javascript", "", null, undefined]) {
+      assert.equal(previewType(bad), null, String(bad));
+    }
+  });
+
+  it("берёт имя файла из заголовка, а без него оставляет исходное", () => {
+    assert.equal(downloadName("attachment; filename=\"x.pdf\"; filename*=UTF-8''%D0%9E%D1%82%D1%87%D1%91%D1%82.pdf", "a"), "Отчёт.pdf");
+    assert.equal(downloadName(null, "исходное.txt"), "исходное.txt");
+    assert.equal(downloadName("attachment; filename*=UTF-8''%E0%A4%A", "исходное.txt"), "исходное.txt");
+  });
+
+  it("подписывает тип строки", () => {
+    assert.equal(kindLabel({ kind: "folder", mime: "", name: "Папка" }), "Папка");
+    assert.equal(kindLabel({ kind: "google", mime: "application/vnd.google-apps.spreadsheet", name: "Смета" }), "Таблица Google");
+    assert.equal(kindLabel({ kind: "file", mime: "application/pdf", name: "Договор.pdf" }), "PDF");
+    assert.equal(kindLabel({ kind: "file", mime: "application/octet-stream", name: "без расширения" }), "Файл");
   });
 });

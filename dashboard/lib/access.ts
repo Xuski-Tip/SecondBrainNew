@@ -8,6 +8,7 @@ export const TABS = [
   { key: "graph", href: "/graph", label: "Граф" },
   { key: "projects", href: "/projects", label: "Проекты" },
   { key: "records", href: "/records", label: "Записи" },
+  { key: "drive", href: "/drive", label: "Google Drive" },
   { key: "new", href: "/new", label: "Новая заметка" },
 ] as const;
 
