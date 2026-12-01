@@ -5,6 +5,8 @@ import { firstOpen, isAdminOnly, TABS, tabOf } from "../lib/access.ts";
 import { isClaudeHost, returnHost } from "../lib/connector.ts";
 import { agentText, agentTone, desktopInvoke, syncMessage } from "../lib/desktop.ts";
 import { ago, plural, sourceColor, sourceLabel } from "../lib/format.ts";
+import { PRESETS, SECTIONS, parseSection, presetOf, sectionLabel, toggleRead, toggleWrite } from "../lib/sections.ts";
+import { SECTION_IDS } from "../../supabase/functions/_shared/sections.ts";
 
 describe("сборщик на сайте", () => {
   it("совпадает с исходным файлом сборщика", () => {
@@ -130,5 +132,51 @@ describe("страница разрешения доступа", () => {
   it("отличает адрес Claude от похожего на него", () => {
     for (const host of ["claude.ai", "app.claude.com"]) assert.equal(isClaudeHost(host), true, host);
     for (const host of ["claude.ai.example.com", "notclaude.ai", "localhost:53124"]) assert.equal(isClaudeHost(host), false, host);
+  });
+});
+
+describe("разделы базы", () => {
+  it("совпадают с миграцией и со списком на сервере", () => {
+    // Названия записаны в трёх местах: в базе, на сервере и на сайте. Расхождение показало бы человеку не тот раздел.
+    const sql = fs.readFileSync(new URL("../../supabase/migrations/0014_sections.sql", import.meta.url), "utf8");
+    for (const section of SECTIONS) assert.ok(sql.includes(`(${section.id}, '${section.name}')`), section.name);
+    assert.deepEqual(SECTIONS.map((section) => section.id), SECTION_IDS);
+  });
+
+  it("подписывает раздел номером и названием", () => {
+    assert.equal(sectionLabel(1), "01 Компания");
+    assert.equal(sectionLabel(10), "10 Входящие");
+    assert.equal(sectionLabel(42), "42 Раздел 42");
+  });
+
+  it("берёт из адреса только существующий раздел", () => {
+    assert.equal(parseSection("3"), 3);
+    assert.equal(parseSection("10"), 10);
+    for (const bad of [null, "", "0", "11", "3.0", "-1", "3 or 1=1", "003", "abc"]) assert.equal(parseSection(bad), null, String(bad));
+  });
+
+  it("открывает раздел только на чтение, а закрытие снимает и право менять", () => {
+    const opened = toggleRead([{ id: 9, write: false }], 2);
+    assert.deepEqual(opened, [{ id: 2, write: false }, { id: 9, write: false }]);
+    assert.deepEqual(toggleRead(toggleWrite(opened, 2), 2), [{ id: 9, write: false }]);
+  });
+
+  it("право менять не появляется у закрытого раздела", () => {
+    const grants = [{ id: 3, write: false }];
+    assert.deepEqual(toggleWrite(grants, 7), grants);
+    assert.deepEqual(toggleWrite(grants, 3), [{ id: 3, write: true }]);
+  });
+
+  it("узнаёт заготовку независимо от порядка и отличает ручную расстановку", () => {
+    assert.equal(presetOf([...PRESETS.developer.grants].reverse()), "developer");
+    assert.equal(presetOf(PRESETS.employee.grants), "employee");
+    assert.equal(presetOf(toggleWrite(PRESETS.developer.grants, 2)), null);
+    assert.equal(presetOf([]), null);
+  });
+
+  it("заготовки не открывают финансы, договоры и входящие", () => {
+    for (const preset of Object.values(PRESETS)) {
+      for (const closed of [1, 7, 8, 10]) assert.equal(preset.grants.some((grant) => grant.id === closed), false);
+    }
   });
 });
