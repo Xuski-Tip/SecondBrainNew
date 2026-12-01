@@ -22,9 +22,15 @@ export const ROLE_LABEL: Record<string, string> = {
 };
 
 // investor: человек видит только назначенные проекты и только через Claude; разделов сайта у него нет.
-export type Access = { userId: string; role: string | null; isAdmin: boolean; hidden: string[]; investor: boolean };
+// sections: номера открытых разделов общей базы; у администратора — все. Это список для меню:
+// сами записи закрытых разделов не отдаёт сервер.
+export type Access = {
+  userId: string; role: string | null; isAdmin: boolean; hidden: string[]; investor: boolean; sections: number[];
+};
 
-export const AccessContext = createContext<Access>({ userId: "", role: null, isAdmin: false, hidden: [], investor: false });
+export const AccessContext = createContext<Access>({
+  userId: "", role: null, isAdmin: false, hidden: [], investor: false, sections: [],
+});
 export const useAccess = () => useContext(AccessContext);
 
 // Разделы только для администратора: пользователи, а также токены и подключение агентов.

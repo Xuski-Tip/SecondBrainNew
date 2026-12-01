@@ -3,6 +3,7 @@
 import { type FormEvent, useState } from "react";
 import { INVESTOR, INVESTOR_LABEL, ROLE_LABEL, TABS, useAccess } from "@/lib/access";
 import { formatDate, formatDateTime, plural } from "@/lib/format";
+import { type Grant, PRESETS, SECTIONS, presetOf, sectionLabel, toggleRead, toggleWrite } from "@/lib/sections";
 import { adminCall } from "@/lib/supabase";
 import { useLoad } from "@/lib/useLoad";
 
@@ -18,14 +19,15 @@ type User = {
   investor: boolean;
   project_ids: string[];
   sync_enabled: boolean;
+  sections: Grant[];
 };
 
 type Project = { id: string; name: string; records: number };
 
 const ROLE_HELP: Record<string, string> = {
-  reader: "видит общую базу, но не пишет в неё",
-  editor: "читает и пишет в общую базу",
-  admin: "всё, что редактор, плюс управление пользователями",
+  reader: "читает открытые ему разделы, ничего не меняет",
+  editor: "читает открытые разделы, сохраняет заметки и сессии",
+  admin: "видит все разделы и управляет пользователями",
   [INVESTOR]: "видит через Claude только отмеченные проекты, но по ним всё: пересказ и записи",
 };
 
@@ -40,6 +42,7 @@ export default function AdminPage() {
   const [password, setPassword] = useState("");
   const [role, setRole] = useState("editor");
   const [sync, setSync] = useState(true);
+  const [preset, setPreset] = useState("employee");
   const [passwords, setPasswords] = useState<Record<string, string>>({});
 
   const loaded = useLoad(() => adminCall<{ users: User[]; projects: Project[] }>("list"), [version]);
@@ -66,7 +69,8 @@ export default function AdminPage() {
   async function create(event: FormEvent) {
     event.preventDefault();
     // Инвестор сессий не отправляет вовсе, поэтому выключатель к нему не относится.
-    const payload = { email: email.trim(), password, role, sync: role === INVESTOR ? true : sync };
+    const sections = role === "reader" || role === "editor" ? PRESETS[preset]?.grants ?? [] : [];
+    const payload = { email: email.trim(), password, role, sync: role === INVESTOR ? true : sync, sections };
     if (await run("create", payload, `Пользователь ${email.trim()} создан.`)) {
       setEmail("");
       setPassword("");
@@ -77,6 +81,10 @@ export default function AdminPage() {
   function toggleTab(user: User, key: string) {
     const hidden = user.hidden_tabs.includes(key) ? user.hidden_tabs.filter((tab) => tab !== key) : [...user.hidden_tabs, key];
     run("set_tabs", { user_id: user.id, hidden_tabs: hidden }, `Вкладки для ${user.email} обновлены.`);
+  }
+
+  function setSections(user: User, sections: Grant[]) {
+    run("set_sections", { user_id: user.id, sections }, `Разделы для ${user.email} обновлены.`);
   }
 
   function toggleSync(user: User) {
@@ -107,7 +115,7 @@ export default function AdminPage() {
     <>
       <h1>Пользователи</h1>
       <p className="lead">
-        Здесь вы заводите людей, назначаете роли и решаете, какие разделы каждый видит в меню.
+        Здесь вы заводите людей, назначаете роли и решаете, какие разделы базы открыты каждому.
       </p>
       <p className={message?.error ? "note error" : "note"} role="status">{message?.text}</p>
 
@@ -128,6 +136,17 @@ export default function AdminPage() {
             {Object.entries(LEVELS).map(([id, label]) => <option key={id} value={id}>{label} — {ROLE_HELP[id]}</option>)}
           </select>
         </label>
+        {(role === "reader" || role === "editor") && (
+          <label>
+            Разделы базы
+            <select value={preset} onChange={(e) => setPreset(e.target.value)}>
+              {Object.entries(PRESETS).map(([id, item]) => (
+                <option key={id} value={id}>{item.label} — {item.grants.map((grant) => sectionLabel(grant.id)).join(", ")}</option>
+              ))}
+              <option value="">Пока без разделов</option>
+            </select>
+          </label>
+        )}
         {role !== INVESTOR && (
           <label className="check">
             <input type="checkbox" checked={sync} onChange={(e) => setSync(e.target.checked)} />
@@ -184,7 +203,7 @@ export default function AdminPage() {
                   </fieldset>
                 ) : (
                   <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
-                    <legend className="muted small" style={{ padding: 0, marginBottom: 4 }}>Видимые разделы</legend>
+                    <legend className="muted small" style={{ padding: 0, marginBottom: 4 }}>Вкладки меню</legend>
                     {TABS.map((tab) => (
                       <label key={tab.key} style={{ flexDirection: "row", alignItems: "center", gap: 8, color: "var(--ink)", fontSize: "0.9375rem" }}>
                         <input type="checkbox" style={{ width: "auto" }} disabled={busy}
@@ -195,6 +214,43 @@ export default function AdminPage() {
                   </fieldset>
                 )}
               </div>
+
+              {!user.investor && user.role === "admin" && (
+                <p className="muted small" style={{ margin: "14px 0 0" }}>Администратору открыты все разделы базы.</p>
+              )}
+              {!user.investor && user.role && user.role !== "admin" && (
+                <fieldset className="grants">
+                  <legend>
+                    Разделы базы{user.sections.length === 0 && " — ни одного, человек видит только собственные записи"}
+                  </legend>
+                  <div className="seg">
+                    {Object.entries(PRESETS).map(([id, item]) => (
+                      <button key={id} type="button" disabled={busy} aria-pressed={presetOf(user.sections) === id}
+                        onClick={() => setSections(user, item.grants)}>{item.label}</button>
+                    ))}
+                  </div>
+                  <div className="grant-grid">
+                    {SECTIONS.map((section) => {
+                      const grant = user.sections.find((item) => item.id === section.id);
+                      return (
+                        <div className="grant" key={section.id}>
+                          <label className="check">
+                            <input type="checkbox" disabled={busy} checked={Boolean(grant)}
+                              onChange={() => setSections(user, toggleRead(user.sections, section.id))} />
+                            {sectionLabel(section.id)}
+                          </label>
+                          <label className="check minor">
+                            <input type="checkbox" disabled={busy || !grant || user.role === "reader"} checked={Boolean(grant?.write)}
+                              aria-label={`${sectionLabel(section.id)}: может менять`}
+                              onChange={() => setSections(user, toggleWrite(user.sections, section.id))} />
+                            может менять
+                          </label>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              )}
 
               {!user.investor && (
                 <label className="check" style={{ marginTop: 14 }}>
@@ -215,6 +271,18 @@ export default function AdminPage() {
           );
         })}
       </div>
+
+      <h2>Разделы базы</h2>
+      <p>
+        Общая база поделена на десять разделов. Человек видит записи только из открытых ему разделов — на сайте,
+        в поиске и через своего агента. Собственные записи он видит всегда, в каком бы разделе они ни лежали.
+      </p>
+      <p className="muted small">
+        Кнопки «Сотрудник» и «Разработчик» расставляют галочки по заготовке, дальше список можно править вручную.
+        «Может менять» разрешает исправлять и удалять чужие записи раздела; у читателя этого права нет вовсе.
+        Сессии агентов попадают в «09 История ИИ», заметки — в «10 Входящие»; перенести запись в другой раздел
+        можно на её странице.
+      </p>
 
       <h2>Синхронизация</h2>
       <p>
@@ -246,8 +314,8 @@ export default function AdminPage() {
       </p>
 
       <p className="muted small" style={{ marginTop: 24 }}>
-        Скрытие разделов убирает их из меню и закрывает страницы в этом интерфейсе. Доступ к самим данным задаёт роль:
-        агент пользователя по-прежнему может искать по общей базе через свой токен.
+        Скрытие вкладок меню убирает их только из этого интерфейса. Доступ к самим данным задают разделы базы:
+        их проверяет сервер, в том числе для агента, который ходит в базу по токену.
       </p>
     </>
   );

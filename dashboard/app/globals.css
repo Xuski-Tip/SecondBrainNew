@@ -69,7 +69,8 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
   display: flex; align-items: center; gap: 10px; padding: 4px 10px;
   font-size: 1.1875rem; font-weight: 600; letter-spacing: -0.01em; color: var(--ink); text-decoration: none;
 }
-.side nav { display: flex; flex-direction: column; gap: 2px; }
+/* Меню прокручивается само, чтобы блок устройства и выход оставались на месте. */
+.side nav { display: flex; flex-direction: column; gap: 2px; min-height: 0; overflow-y: auto; scrollbar-width: thin; margin: 0 -6px; padding: 0 6px; }
 .side nav a {
   display: flex; align-items: center; gap: 12px;
   padding: 8px 10px; border-radius: 8px; color: var(--muted); text-decoration: none;
@@ -77,6 +78,9 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 .side nav a:hover { background: var(--raised); color: var(--ink); }
 .side nav a[aria-current="page"] { background: var(--raised); color: var(--ink); font-weight: 500; }
 .side nav .gap { height: 1px; margin: 8px 10px; background: var(--rule); }
+.side nav .nav-title { padding: 14px 10px 4px; font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
+.side nav a.section { padding-top: 6px; padding-bottom: 6px; font-size: 0.9375rem; }
+.side nav .num { flex: none; width: 18px; font-size: 0.8125rem; text-align: center; opacity: 0.7; }
 /* Блок приложения SBRezat: состояние этого компьютера и кнопка синхронизации. */
 .device { margin-top: auto; display: flex; flex-direction: column; gap: 4px; padding: 14px 6px 0; border-top: 1px solid var(--rule); }
 .device-title { font-size: 0.8125rem; font-weight: 600; color: var(--muted); }
@@ -90,7 +94,8 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
   .shell { grid-template-columns: 1fr; }
   .side { position: static; height: auto; border-right: 0; border-bottom: 1px solid var(--rule); padding: 14px 16px; gap: 10px; }
   .side nav { flex-direction: row; flex-wrap: wrap; }
-  .side nav .gap { display: none; }
+  .side nav .gap, .side nav .nav-title { display: none; }
+  .side nav { overflow: visible; }
   .side-foot { margin-top: 0; padding: 0; }
   .main { padding: 24px 16px 56px; }
   h1 { font-size: 1.5rem; }
@@ -193,6 +198,14 @@ dl { margin: 0; }
 .tile { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 16px;
   background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; }
 .tile-name { font-weight: 600; }
+/* Разделы в карточке пользователя: галочка «открыт» и рядом право менять. */
+.grants { border: 0; padding: 0; margin: 14px 0 0; }
+.grants legend { padding: 0; margin-bottom: 8px; font-size: 0.875rem; color: var(--muted); }
+.grant-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 2px 28px; margin-top: 10px; }
+.grant { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 3px 0; }
+.grant label.check { font-size: 0.9375rem; }
+.grant label.check.minor { font-size: 0.8125rem; color: var(--muted); }
+.grant label.check.minor:has(input:disabled) { opacity: 0.45; }
 .status { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--muted); }
 .status.ok { background: var(--ok); }
 .status.warn { background: var(--warn); }

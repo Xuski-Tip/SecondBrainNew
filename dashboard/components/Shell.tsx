@@ -3,14 +3,16 @@
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, Suspense, useEffect, useState } from "react";
 import { type Access, AccessContext, firstOpen, isAdminOnly, TABS, tabOf } from "@/lib/access";
 import { desktopInvoke } from "@/lib/desktop";
+import { SECTIONS } from "@/lib/sections";
 import { SHARED_SPACE_ID, supabase } from "@/lib/supabase";
 import DeviceBar from "./DeviceBar";
 import { Icon, Mark } from "./Icon";
 import InvestorHome from "./InvestorHome";
 import Login from "./Login";
+import SectionNav from "./SectionNav";
 
 export default function Shell({ children }: { children: ReactNode }) {
   // undefined — ещё не знаем, есть ли сессия; null — её нет.
@@ -35,15 +37,18 @@ export default function Shell({ children }: { children: ReactNode }) {
     Promise.all([
       supabase.from("space_members").select("role").eq("space_id", SHARED_SPACE_ID).eq("user_id", userId).maybeSingle(),
       supabase.from("profiles").select("hidden_tabs, investor").eq("id", userId).maybeSingle(),
-    ]).then(([member, profile]) => {
+      supabase.from("section_access").select("section_id").eq("user_id", userId),
+    ]).then(([member, profile, grants]) => {
       if (!alive) return;
       const role = (member.data?.role as string | undefined) ?? null;
+      const open = (grants.data ?? []).map((row) => row.section_id as number);
       setAccess({
         userId,
         role,
         isAdmin: role === "admin",
         hidden: (profile.data?.hidden_tabs as string[] | undefined) ?? [],
         investor: profile.data?.investor === true,
+        sections: role === "admin" ? SECTIONS.map((section) => section.id) : open.sort((a, b) => a - b),
       });
     });
     return () => {
@@ -106,6 +111,9 @@ export default function Shell({ children }: { children: ReactNode }) {
                 <Icon name={item.key} />{item.label}
               </Link>
             ))}
+            {canSearch && access.sections.length > 0 && (
+              <Suspense fallback={null}><SectionNav sections={access.sections} /></Suspense>
+            )}
             {manage.length > 0 && visible.length > 0 && <span className="gap" aria-hidden="true" />}
             {manage.map((item) => (
               <Link key={item.href} href={item.href} aria-current={isActive(item.href) ? "page" : undefined}>

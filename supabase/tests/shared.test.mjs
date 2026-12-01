@@ -9,6 +9,7 @@ import {
 import { excerpt, parseCard } from "../functions/_shared/card.ts";
 import { fileName, safeName, toMarkdown } from "../functions/_shared/markdown.ts";
 import { MASK, chunkText, maskSecrets } from "../functions/_shared/text.ts";
+import { parseSectionId, parseSections } from "../functions/_shared/sections.ts";
 
 // Поддельные секреты собираются из частей, чтобы сканеры секретов не приняли тесты за утечку.
 const samples = [
@@ -216,5 +217,32 @@ describe("выключатель синхронизации", () => {
     const source = fs.readFileSync(new URL("../functions/ingest/index.ts", import.meta.url), "utf8");
     const check = source.indexOf('db.rpc("agent_sync_enabled"');
     assert.ok(check > 0 && check < source.indexOf("await req.text()"));
+  });
+});
+
+describe("разделы в запросах администратора", () => {
+  it("принимает понятный список и упорядочивает его", () => {
+    assert.deepEqual(parseSections([{ id: 9, write: false }, { id: 3, write: true }]),
+      [{ id: 3, write: true }, { id: 9, write: false }]);
+    assert.deepEqual(parseSections([]), []);
+  });
+
+  it("отклоняет список целиком, если в нём есть хоть что-то неожиданное", () => {
+    const bad = [
+      null, "3", { id: 3, write: true }, [3], [{ id: "3", write: true }], [{ id: 3, write: "true" }], [{ id: 3 }],
+      [{ id: 11, write: false }], [{ id: 0, write: false }], [{ id: 2.5, write: false }], [null], [[]],
+      [{ id: 3, write: true }, { id: 99, write: false }], Array(101).fill({ id: 3, write: false }),
+    ];
+    for (const value of bad) assert.equal(parseSections(value), null, JSON.stringify(value)?.slice(0, 40));
+  });
+
+  it("при повторе раздела оставляет меньшие права", () => {
+    assert.deepEqual(parseSections([{ id: 7, write: true }, { id: 7, write: false }]), [{ id: 7, write: false }]);
+    assert.deepEqual(parseSections([{ id: 7, write: true }, { id: 7, write: true }]), [{ id: 7, write: true }]);
+  });
+
+  it("номер раздела для переноса записи — только существующий", () => {
+    assert.equal(parseSectionId(10), 10);
+    for (const bad of [0, 11, "3", 3.5, null, undefined, true]) assert.equal(parseSectionId(bad), null, String(bad));
   });
 });

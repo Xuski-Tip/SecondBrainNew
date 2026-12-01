@@ -3,6 +3,7 @@
 // кнопки в интерфейсе скрыты у остальных, но защита находится здесь, а не в интерфейсе.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { parseSectionId, parseSections, type SectionGrant } from "../_shared/sections.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -78,6 +79,12 @@ function flag(body: Record<string, unknown>, key: string): boolean {
   return value;
 }
 
+function sections(body: Record<string, unknown>): SectionGrant[] {
+  const grants = parseSections(body.sections);
+  if (!grants) throw new Refused("Некорректный список разделов.");
+  return grants;
+}
+
 async function applyRole(id: string, newRole: string): Promise<void> {
   if (newRole === INVESTOR) await rpc("admin_set_investor", { p_user_id: id, p_investor: true });
   else await rpc("admin_set_role", { p_user_id: id, p_role: newRole });
@@ -103,6 +110,8 @@ async function handle(action: string, body: Record<string, unknown>, actor: stri
       const newRole = role(body);
       // Поле необязательное: без него синхронизация включена, как и раньше.
       const sync = body.sync === undefined ? true : flag(body, "sync");
+      // Разделы проверяются до создания учётной записи: с ошибкой в списке человек не заводится вовсе.
+      const grants = body.sections === undefined || newRole === INVESTOR ? [] : sections(body);
       const { data, error } = await db.auth.admin.createUser({ email, password: password(body), email_confirm: true });
       if (error || !data.user) {
         if (error?.code === "email_exists" || error?.status === 422) throw new Refused("Пользователь с таким email уже есть.", 409);
@@ -115,6 +124,7 @@ async function handle(action: string, body: Record<string, unknown>, actor: stri
       // в которое успела бы уйти сессия, не остаётся.
       if (!sync) await rpc("admin_set_sync", { p_user_id: data.user.id, p_enabled: false });
       await applyRole(data.user.id, newRole);
+      if (grants.length > 0) await rpc("admin_set_sections", { p_user_id: data.user.id, p_sections: grants });
       return { user_id: data.user.id };
     }
 
@@ -135,6 +145,30 @@ async function handle(action: string, body: Record<string, unknown>, actor: stri
       const target = userId(body, actor, false);
       if ((await rpc("investor_is", { p_user_id: target })) !== true) throw new Refused("Проекты назначаются только инвестору.");
       await rpc("admin_set_projects", { p_user_id: target, p_project_ids: [...new Set(ids)] });
+      return { ok: true };
+    }
+
+    // Список открытых разделов заменяется целиком. Администратору он не нужен: тот видит всё.
+    case "set_sections": {
+      const grants = sections(body);
+      const target = userId(body, actor, true);
+      if ((await rpc("investor_is", { p_user_id: target })) === true) throw new Refused("Инвестору разделы не назначаются.");
+      await rpc("admin_set_sections", { p_user_id: target, p_sections: grants });
+      return { ok: true };
+    }
+
+    case "move_record": {
+      const id = body.document_id;
+      const section = parseSectionId(body.section_id);
+      if (typeof id !== "string" || !UUID_RE.test(id) || section === null) throw new Refused("Некорректный запрос.");
+      const { data, error } = await db.from("documents").select("id")
+        .eq("id", id).eq("space_id", "00000000-0000-0000-0000-000000000001").maybeSingle();
+      if (error) {
+        console.error("move lookup failed:", error.message);
+        throw new Error("database error");
+      }
+      if (!data) throw new Refused("Такой записи в общей базе нет.", 404);
+      await rpc("admin_move_document", { p_document_id: id, p_section_id: section });
       return { ok: true };
     }
 
