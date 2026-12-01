@@ -1,6 +1,9 @@
 "use client";
 
+import AskBox from "@/components/AskBox";
+import { Mark } from "@/components/Icon";
 import Timeline, { type WeekRow } from "@/components/Timeline";
+import { useAccess } from "@/lib/access";
 import { SOURCES, ago, formatNumber, plural, sourceLabel } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
 import { unwrap, useLoad } from "@/lib/useLoad";
@@ -20,7 +23,27 @@ type Overview = {
   weekly: WeekRow[];
 };
 
+// Главная: поле вопроса сверху, под ним сводка по базе.
 export default function OverviewPage() {
+  const access = useAccess();
+  // Поиск открывает записи, поэтому скрывается вместе с ними.
+  const canSearch = !access.hidden.includes("records");
+
+  return (
+    <div className="home">
+      <h1 className="home-brand"><Mark size={40} />SBRezat</h1>
+      {canSearch && (
+        <>
+          <AskBox />
+          <p className="muted small home-hint">Ищет по записям сессий и заметкам. Свежее стоит выше.</p>
+        </>
+      )}
+      <Summary />
+    </div>
+  );
+}
+
+function Summary() {
   const { data, error, loading } = useLoad(async () => unwrap(await supabase.rpc("dashboard_overview")) as Overview, []);
 
   if (error) return <p className="error">{error}</p>;
@@ -29,7 +52,7 @@ export default function OverviewPage() {
   if (data.records === 0) {
     return (
       <>
-        <h1>База пока пустая</h1>
+        <h2>База пока пустая</h2>
         <p className="lead">
           Записи появятся, когда кто-то из команды войдёт в приложение SBRezat или сохранит заметку.
         </p>
@@ -48,7 +71,7 @@ export default function OverviewPage() {
 
   return (
     <>
-      <h1>Что лежит в базе</h1>
+      <h2>Что лежит в базе</h2>
       <p className="lead">
         Последняя запись пришла <strong>{ago(data.last_sync)}</strong>.{" "}
         {data.cards_queue > 0

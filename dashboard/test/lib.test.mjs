@@ -3,7 +3,7 @@ import fs from "node:fs";
 import { describe, it } from "node:test";
 import { firstOpen, isAdminOnly, TABS, tabOf } from "../lib/access.ts";
 import { isClaudeHost, returnHost } from "../lib/connector.ts";
-import { agentText, desktopInvoke, syncMessage } from "../lib/desktop.ts";
+import { agentText, agentTone, desktopInvoke, syncMessage } from "../lib/desktop.ts";
 import { ago, plural, sourceColor, sourceLabel } from "../lib/format.ts";
 
 describe("сборщик на сайте", () => {
@@ -108,6 +108,12 @@ describe("связь сайта с приложением", () => {
     assert.equal(agentText("connected"), "подключён");
     assert.equal(agentText(""), "не подключён");
     assert.equal(agentText("что-то новое"), "что-то новое");
+  });
+
+  it("красит точку агента по его состоянию", () => {
+    assert.equal(agentTone("connected"), "ok");
+    assert.equal(agentTone("failed"), "warn");
+    for (const state of ["", "not_installed", "что-то новое"]) assert.equal(agentTone(state), "", state);
   });
 });
 

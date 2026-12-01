@@ -46,7 +46,7 @@ export function resourceMetadata(supabaseUrl: string) {
     authorization_servers: [`${supabaseUrl.replace(/\/+$/, "")}/auth/v1`],
     bearer_methods_supported: ["header"],
     scopes_supported: ["email"],
-    resource_name: "Second Brain",
+    resource_name: "SBRezat",
   };
 }
 

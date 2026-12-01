@@ -2,12 +2,13 @@
 
 import type { Session } from "@supabase/supabase-js";
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { type FormEvent, type ReactNode, useEffect, useState } from "react";
+import { usePathname } from "next/navigation";
+import { type ReactNode, useEffect, useState } from "react";
 import { type Access, AccessContext, firstOpen, isAdminOnly, TABS, tabOf } from "@/lib/access";
 import { desktopInvoke } from "@/lib/desktop";
 import { SHARED_SPACE_ID, supabase } from "@/lib/supabase";
 import DeviceBar from "./DeviceBar";
+import { Icon, Mark } from "./Icon";
 import InvestorHome from "./InvestorHome";
 import Login from "./Login";
 
@@ -15,9 +16,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   // undefined — ещё не знаем, есть ли сессия; null — её нет.
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const [access, setAccess] = useState<Access | null>(null);
-  const [query, setQuery] = useState("");
   const pathname = usePathname();
-  const router = useRouter();
 
   useEffect(() => {
     const { data } = supabase.auth.onAuthStateChange((_event, next) => setSession(next));
@@ -61,6 +60,7 @@ export default function Shell({ children }: { children: ReactNode }) {
   if (access.investor) {
     return (
       <main className="main" style={{ margin: "0 auto", maxWidth: 760 }}>
+        <div className="brand" style={{ padding: 0, marginBottom: 28 }}><Mark />SBRezat</div>
         <InvestorHome />
         <p className="muted small" style={{ marginTop: 32 }}>
           {session.user.email}{" · "}
@@ -80,22 +80,13 @@ export default function Shell({ children }: { children: ReactNode }) {
     if (invoke) await invoke("sign_out").catch(() => undefined);
   }
 
-  function search(event: FormEvent) {
-    event.preventDefault();
-    const value = query.trim();
-    if (value) router.push(`/search?q=${encodeURIComponent(value)}`);
-  }
-
   const visible = TABS.filter((tab) => !access.hidden.includes(tab.key));
-  const nav = [
-    ...visible,
-    ...(access.isAdmin
-      ? [
-          { key: "settings", href: "/settings", label: "Агенты и настройки" },
-          { key: "admin", href: "/admin", label: "Пользователи" },
-        ]
-      : []),
-  ];
+  const manage = access.isAdmin
+    ? [
+        { key: "settings", href: "/settings", label: "Агенты и настройки" },
+        { key: "admin", href: "/admin", label: "Пользователи" },
+      ]
+    : [];
   const isActive = (href: string) => (href === "/" ? pathname === "/" : pathname.startsWith(href));
   const currentTab = tabOf(pathname);
   // Поиск открывает записи, поэтому скрывается вместе с ними.
@@ -108,30 +99,26 @@ export default function Shell({ children }: { children: ReactNode }) {
     <AccessContext.Provider value={access}>
       <div className="shell">
         <aside className="side">
-          <Link href={fallback ?? "/"} className="brand">Второй мозг</Link>
-          {canSearch && (
-            <form onSubmit={search} role="search">
-              <input
-                type="search"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder="Поиск по базе"
-                aria-label="Поиск по базе"
-                maxLength={1000}
-              />
-            </form>
-          )}
+          <Link href={fallback ?? "/"} className="brand"><Mark />SBRezat</Link>
           <nav aria-label="Разделы">
-            {nav.map((item) => (
+            {visible.map((item) => (
               <Link key={item.href} href={item.href} aria-current={isActive(item.href) ? "page" : undefined}>
-                {item.label}
+                <Icon name={item.key} />{item.label}
+              </Link>
+            ))}
+            {manage.length > 0 && visible.length > 0 && <span className="gap" aria-hidden="true" />}
+            {manage.map((item) => (
+              <Link key={item.href} href={item.href} aria-current={isActive(item.href) ? "page" : undefined}>
+                <Icon name={item.key} />{item.label}
               </Link>
             ))}
           </nav>
           <DeviceBar />
           <div className="side-foot">
             <span className="muted small ellipsis" title={session.user.email ?? ""}>{session.user.email}</span>
-            <button type="button" className="quiet" onClick={signOut}>Выйти</button>
+            <button type="button" className="icon-only" onClick={signOut} aria-label="Выйти" title="Выйти">
+              <Icon name="out" />
+            </button>
           </div>
         </aside>
         <main className="main">

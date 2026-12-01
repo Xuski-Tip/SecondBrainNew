@@ -7,7 +7,7 @@ import "./globals.css";
 const golos = Golos_Text({ subsets: ["cyrillic", "latin"], weight: ["400", "500", "600", "700"], display: "swap" });
 
 export const metadata: Metadata = {
-  title: "Второй мозг",
+  title: "SBRezat",
   description: "Общая память команды: сессии, решения и задачи по всем проектам.",
 };
 
