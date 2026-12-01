@@ -3,6 +3,7 @@
 import { usePathname } from "next/navigation";
 import { type FormEvent, useEffect, useState } from "react";
 import { desktopInvoke } from "@/lib/desktop";
+import { Mark } from "./Icon";
 import { supabase } from "@/lib/supabase";
 
 function errorText(error: { code?: string; status?: number }): string {
@@ -51,7 +52,7 @@ export default function Login() {
 
   return (
     <main className="login">
-      <h1>SBRezat</h1>
+      <h1 className="login-brand"><Mark size={28} />SBRezat</h1>
       <p className="muted">
         {connecting
           ? "Войдите, чтобы подключить базу к Claude. Используйте email и пароль, которые вам выдали."

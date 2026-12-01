@@ -2,6 +2,7 @@
 
 import { useSearchParams } from "next/navigation";
 import { Suspense } from "react";
+import AskBox from "@/components/AskBox";
 import RecordRow from "@/components/RecordRow";
 import { tool } from "@/lib/supabase";
 import { useLoad } from "@/lib/useLoad";
@@ -24,10 +25,11 @@ function Results() {
   return (
     <>
       <h1>Поиск</h1>
+      <AskBox key={query} initial={query} compact />
       <p className="lead">
         {query
           ? <>По запросу <strong>«{query}»</strong>. Свежие записи стоят выше: каждые 120 дней вес записи падает вдвое.</>
-          : <>Введите вопрос или ключевые слова в поле слева.</>}
+          : <>Введите вопрос или ключевые слова.</>}
       </p>
       {error && <p className="error">{error}</p>}
       {loading && <p className="muted">Ищу…</p>}

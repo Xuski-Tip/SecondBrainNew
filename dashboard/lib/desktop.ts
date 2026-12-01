@@ -35,6 +35,9 @@ const AGENT_TEXT: Record<string, string> = {
 
 export const agentText = (state: string) => AGENT_TEXT[state] ?? state;
 
+// Цвет точки рядом с агентом: зелёная — подключён, оранжевая — подключить не удалось, серая — остальное.
+export const agentTone = (state: string): "ok" | "warn" | "" => (state === "connected" ? "ok" : state === "failed" ? "warn" : "");
+
 // Итог синхронизации одной строкой. null означает, что отправка уже шла и вторая не запускалась.
 export function syncMessage(stats: SyncStats | null): { text: string; error: boolean } {
   if (!stats) return { text: "Синхронизация уже идёт.", error: false };

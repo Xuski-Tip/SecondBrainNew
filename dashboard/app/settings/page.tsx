@@ -1,7 +1,7 @@
 "use client";
 
 import { type FormEvent, useState } from "react";
-import { agentText } from "@/lib/desktop";
+import { agentText, agentTone } from "@/lib/desktop";
 import { formatDateTime } from "@/lib/format";
 import { MCP_URL, supabase } from "@/lib/supabase";
 import { useDevice } from "@/lib/useDevice";
@@ -77,9 +77,18 @@ export default function SettingsPage() {
               Включить её можно в разделе «Пользователи».
             </p>
           )}
+          <ul className="tiles">
+            {[{ name: "Claude Code", state: device.status.claude }, { name: "Codex", state: device.status.codex }].map((agent) => (
+              <li key={agent.name} className="tile">
+                <div>
+                  <div className="tile-name">{agent.name}</div>
+                  <div className="muted small">{agentText(agent.state)}</div>
+                </div>
+                <span className={`status ${agentTone(agent.state)}`} aria-hidden="true" />
+              </li>
+            ))}
+          </ul>
           <ul className="rows">
-            <li><div className="static"><span>Claude Code</span><span className="muted">{agentText(device.status.claude)}</span></div></li>
-            <li><div className="static"><span>Codex</span><span className="muted">{agentText(device.status.codex)}</span></div></li>
             <li>
               <div className="static">
                 <label className="check">
