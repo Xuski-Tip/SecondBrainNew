@@ -9,16 +9,13 @@ import {
   INVESTOR_INSTRUCTIONS, METADATA_PATH, RECORD_PART_CHARS, RECORD_PART_MAX, recordPart, resourceMetadata, toolsFor,
   wwwAuthenticate,
 } from "../_shared/access.ts";
+import { embed } from "../_shared/embed.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
 if (!SUPABASE_URL || !SERVICE_KEY) {
   throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not configured");
 }
-// Необязательно: без ключа поиск работает только по словам (полнотекстовый).
-const OPENAI_API_KEY = Deno.env.get("OPENAI_API_KEY");
-const EMBEDDING_MODEL = "text-embedding-3-small"; // 1536 измерений, понимает русский
-
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false } });
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -115,29 +112,6 @@ function chunkText(text: string): string[] {
   }
   push();
   return chunks;
-}
-
-// Возвращает null, если ключ не настроен или сервис недоступен:
-// документ всё равно сохраняется и находится полнотекстовым поиском.
-async function embed(texts: string[]): Promise<(number[] | null)[]> {
-  if (!OPENAI_API_KEY || texts.length === 0) return texts.map(() => null);
-  const out: (number[] | null)[] = [];
-  try {
-    for (let i = 0; i < texts.length; i += 64) {
-      const res = await fetch("https://api.openai.com/v1/embeddings", {
-        method: "POST",
-        headers: { Authorization: `Bearer ${OPENAI_API_KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: EMBEDDING_MODEL, input: texts.slice(i, i + 64) }),
-      });
-      if (!res.ok) throw new Error(`embeddings HTTP ${res.status}`);
-      const body = await res.json();
-      for (const item of body.data) out.push(item.embedding);
-    }
-    return out;
-  } catch (err) {
-    console.error("embedding failed:", (err as Error).message);
-    return texts.map(() => null);
-  }
 }
 
 function str(args: Record<string, unknown>, key: string, max: number, required = true): string | null {

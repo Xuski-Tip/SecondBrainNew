@@ -4,14 +4,28 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, type KeyboardEvent, useState } from "react";
 import { Icon } from "./Icon";
 
-// Поле вопроса: на главной большое, на странице поиска — в одну строку.
-export default function AskBox({ initial = "", compact = false }: { initial?: string; compact?: boolean }) {
+type Props = {
+  initial?: string;
+  compact?: boolean;
+  placeholder?: string;
+  label?: string;
+  disabled?: boolean;
+  // Без обработчика поле ведёт на страницу поиска; с ним — отдаёт текст и очищается.
+  onSubmit?: (text: string) => void;
+};
+
+// Поле вопроса: на главной большое, в диалоге и на странице поиска — в одну строку.
+export default function AskBox({ initial = "", compact = false, placeholder = "Что найти в базе?", label = "Поиск по базе", disabled = false, onSubmit }: Props) {
   const [query, setQuery] = useState(initial);
   const router = useRouter();
   const value = query.trim();
 
   function go() {
-    if (value) router.push(`/search?q=${encodeURIComponent(value)}`);
+    if (!value || disabled) return;
+    if (onSubmit) {
+      onSubmit(value);
+      setQuery("");
+    } else router.push(`/search?q=${encodeURIComponent(value)}`);
   }
 
   function submit(event: FormEvent) {
@@ -33,11 +47,11 @@ export default function AskBox({ initial = "", compact = false }: { initial?: st
         value={query}
         onChange={(e) => setQuery(e.target.value)}
         onKeyDown={onKeyDown}
-        placeholder="Что найти в базе?"
-        aria-label="Поиск по базе"
-        maxLength={1000}
+        placeholder={placeholder}
+        aria-label={label}
+        maxLength={onSubmit ? 2000 : 1000}
       />
-      <button type="submit" className="send" aria-label="Найти" disabled={!value}>
+      <button type="submit" className="send" aria-label={onSubmit ? "Спросить" : "Найти"} disabled={!value || disabled}>
         <Icon name="up" />
       </button>
     </form>

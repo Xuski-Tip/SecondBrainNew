@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { firstOpen, isAdminOnly, TABS, tabOf } from "../lib/access.ts";
+import { answerBlocks, parseChatId, parseEvents } from "../lib/assist.ts";
 import { isClaudeHost, returnHost } from "../lib/connector.ts";
 import { agentText, agentTone, desktopInvoke, syncMessage } from "../lib/desktop.ts";
 import { downloadName, formatSize, kindLabel, previewType, searchLabel } from "../lib/files.ts";
@@ -229,5 +230,46 @@ describe("отметка поиска у файла", () => {
     assert.equal(searchLabel({ status: "skipped", note: "этот формат для поиска пока не читается" }), "этот формат для поиска пока не читается");
     assert.equal(searchLabel({ status: "skipped", note: null }), "для поиска не читается");
     assert.equal(searchLabel(null), "");
+  });
+});
+
+describe("ответ ассистента на странице", () => {
+  it("разбирает абзацы, списки, выделение и номера материалов", () => {
+    const blocks = answerBlocks("Рассрочку запускают в **марте** [2].\n\n- договор подписан [1]\n- оплата за 30 дней\n\n1. Первый шаг\n2. Второй");
+    assert.deepEqual(blocks.map((block) => [block.kind, block.lines.length]), [["p", 1], ["ul", 2], ["ol", 2]]);
+    assert.deepEqual(blocks[0].lines[0], [
+      { kind: "text", text: "Рассрочку запускают в " }, { kind: "bold", text: "марте" }, { kind: "text", text: " " },
+      { kind: "cite", n: 2 }, { kind: "text", text: "." },
+    ]);
+    assert.deepEqual(blocks[1].lines[0].at(-1), { kind: "cite", n: 1 });
+  });
+
+  it("теги в ответе остаются текстом", () => {
+    const [block] = answerBlocks('<img src=x onerror="alert(1)"> и <script>x</script>');
+    assert.deepEqual(block.lines[0], [{ kind: "text", text: '<img src=x onerror="alert(1)"> и <script>x</script>' }]);
+  });
+
+  it("соседние строки без пустой между ними — разные абзацы, а не склейка", () => {
+    assert.equal(answerBlocks("Первая строка\nВторая строка").length, 2);
+    assert.deepEqual(answerBlocks(""), []);
+    assert.deepEqual(answerBlocks("## Итог").at(0).lines[0], [{ kind: "bold", text: "Итог" }]);
+  });
+
+  it("читает события из потока и ждёт недошедший хвост", () => {
+    const first = parseEvents('event: meta\ndata: {"chat_id":"c1","sources":[]}\n\nevent: delta\ndata: {"text":"При');
+    assert.deepEqual(first.events, [{ name: "meta", data: { chat_id: "c1", sources: [] } }]);
+    const second = parseEvents(first.rest + 'вет"}\n\nevent: done\ndata: {"sources":[]}\n\n');
+    assert.deepEqual(second.events.map((event) => event.name), ["delta", "done"]);
+    assert.equal(second.events[0].data.text, "Привет");
+    assert.equal(second.rest, "");
+  });
+
+  it("битое событие пропускает, а не роняет чтение", () => {
+    assert.deepEqual(parseEvents("event: delta\ndata: {не json}\n\nevent: x\n\n").events, []);
+  });
+
+  it("идентификатор диалога из адреса — только настоящий", () => {
+    assert.equal(parseChatId("3F2504E0-4F89-11D3-9A0C-0305E82C3301"), "3f2504e0-4f89-11d3-9a0c-0305e82c3301");
+    for (const bad of [null, "", "1", "3f2504e0-4f89-11d3-9a0c-0305e82c3301' or 1=1", "../admin"]) assert.equal(parseChatId(bad), null, String(bad));
   });
 });

@@ -107,7 +107,10 @@ export default function Shell({ children }: { children: ReactNode }) {
           <Link href="/" className="brand"><Mark />SBRezat</Link>
           <nav aria-label="Разделы">
             {canSearch && (
-              <Link href="/" aria-current={isActive("/") ? "page" : undefined}><Icon name="search" />Поиск</Link>
+              <>
+                <Link href="/" aria-current={isActive("/") ? "page" : undefined}><Icon name="spark" />Ассистент</Link>
+                <Link href="/search" aria-current={isActive("/search") ? "page" : undefined}><Icon name="search" />Поиск</Link>
+              </>
             )}
             {visible.map((item) => (
               <Link key={item.href} href={item.href} aria-current={isActive(item.href) ? "page" : undefined}>

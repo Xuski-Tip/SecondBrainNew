@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 
 // Значки меню: одна сетка 24×24 и одна толщина линии, цвет берётся у текста.
 const PATHS: Record<string, ReactNode> = {
+  spark: <path d="M12 3.5l1.9 5.1 5.1 1.9-5.1 1.9L12 17.5l-1.9-5.1L5 10.5l5.1-1.9zM18.5 15.5l.8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8z" />,
   search: (
     <>
       <circle cx="11" cy="11" r="6.5" />
