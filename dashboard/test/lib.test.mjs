@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { firstOpen, isAdminOnly, TABS, tabOf } from "../lib/access.ts";
 import { isClaudeHost, returnHost } from "../lib/connector.ts";
 import { agentText, agentTone, desktopInvoke, syncMessage } from "../lib/desktop.ts";
-import { downloadName, formatSize, kindLabel, previewType } from "../lib/files.ts";
+import { downloadName, formatSize, kindLabel, previewType, searchLabel } from "../lib/files.ts";
 import { ago, plural, sourceColor, sourceLabel } from "../lib/format.ts";
 import { PRESETS, SECTIONS, parseSection, presetOf, sectionLabel, toggleRead, toggleWrite } from "../lib/sections.ts";
 import { SECTION_IDS } from "../../supabase/functions/_shared/sections.ts";
@@ -218,5 +218,16 @@ describe("вкладка Google Drive на сайте", () => {
     assert.equal(kindLabel({ kind: "google", mime: "application/vnd.google-apps.spreadsheet", name: "Смета" }), "Таблица Google");
     assert.equal(kindLabel({ kind: "file", mime: "application/pdf", name: "Договор.pdf" }), "PDF");
     assert.equal(kindLabel({ kind: "file", mime: "application/octet-stream", name: "без расширения" }), "Файл");
+  });
+});
+
+describe("отметка поиска у файла", () => {
+  it("говорит, находится ли текст файла поиском", () => {
+    assert.equal(searchLabel({ status: "indexed", note: null }), "в поиске");
+    assert.equal(searchLabel({ status: "pending", note: null }), "ждёт разбора для поиска");
+    assert.equal(searchLabel({ status: "failed", note: "drive HTTP 500" }), "прочитать для поиска не удалось");
+    assert.equal(searchLabel({ status: "skipped", note: "этот формат для поиска пока не читается" }), "этот формат для поиска пока не читается");
+    assert.equal(searchLabel({ status: "skipped", note: null }), "для поиска не читается");
+    assert.equal(searchLabel(null), "");
   });
 });

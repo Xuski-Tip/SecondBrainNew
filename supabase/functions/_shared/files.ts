@@ -92,3 +92,70 @@ export function attachment(name: string): string {
   const fallback = name.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 }
+
+// ---------------------------------------------------------------------------
+// Как достать из файла текст для поиска
+// ---------------------------------------------------------------------------
+
+const GOOGLE_DOC = "application/vnd.google-apps.document";
+const GOOGLE_SHEET = "application/vnd.google-apps.spreadsheet";
+const GOOGLE_SLIDES = "application/vnd.google-apps.presentation";
+const MB = 1024 * 1024;
+
+// export  — документ Google: текст отдаёт сам Google;
+// media   — обычный текстовый файл: читается как есть;
+// convert — Word, Excel, PowerPoint, PDF и картинки: Google делает временную копию в своём формате
+//           (сканы и картинки при этом распознаются), из неё берётся текст, копия удаляется;
+// skip    — текста не достать, reason объясняет это человеку во вкладке.
+export type ExtractPlan =
+  | { kind: "export"; as: string }
+  | { kind: "media" }
+  | { kind: "convert"; to: string; as: string; ocr: boolean }
+  | { kind: "skip"; reason: string };
+
+const ext = (name: string) => /\.([A-Za-z0-9]{1,8})$/.exec(name)?.[1].toLowerCase() ?? "";
+
+export function extractPlan(mimeType: string, name: string, size: number | null): ExtractPlan {
+  const mime = mimeType.toLowerCase();
+  const kind = ext(name);
+  const bytes = size ?? 0;
+  const tooBig = (limit: number) => ({ kind: "skip" as const, reason: `файл больше ${limit} МБ, для поиска не читается` });
+
+  if (mime === GOOGLE_DOC || mime === GOOGLE_SLIDES) return { kind: "export", as: "text/plain" };
+  if (mime === GOOGLE_SHEET) return { kind: "export", as: "text/csv" };
+  if (isGoogleNative(mime)) return { kind: "skip", reason: "этот тип файла Google для поиска не читается" };
+
+  if (mime === "application/pdf" || kind === "pdf") {
+    return bytes > 30 * MB ? tooBig(30) : { kind: "convert", to: GOOGLE_DOC, as: "text/plain", ocr: true };
+  }
+  if (["doc", "docx", "rtf", "odt"].includes(kind) || mime.includes("wordprocessingml") || mime === "application/msword") {
+    return bytes > 50 * MB ? tooBig(50) : { kind: "convert", to: GOOGLE_DOC, as: "text/plain", ocr: false };
+  }
+  if (["xls", "xlsx", "ods"].includes(kind) || mime.includes("spreadsheetml") || mime === "application/vnd.ms-excel") {
+    return bytes > 50 * MB ? tooBig(50) : { kind: "convert", to: GOOGLE_SHEET, as: "text/csv", ocr: false };
+  }
+  if (["ppt", "pptx", "odp"].includes(kind) || mime.includes("presentationml") || mime === "application/vnd.ms-powerpoint") {
+    return bytes > 50 * MB ? tooBig(50) : { kind: "convert", to: GOOGLE_SLIDES, as: "text/plain", ocr: false };
+  }
+  if (["image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp"].includes(mime)) {
+    return bytes > 10 * MB ? tooBig(10) : { kind: "convert", to: GOOGLE_DOC, as: "text/plain", ocr: true };
+  }
+  const textual = mime.startsWith("text/") || ["application/json", "application/x-yaml", "application/xml"].includes(mime)
+    || ["md", "markdown", "txt", "csv", "tsv", "json", "yaml", "yml", "log"].includes(kind);
+  if (textual) return bytes > 5 * MB ? tooBig(5) : { kind: "media" };
+
+  return { kind: "skip", reason: "этот формат для поиска пока не читается" };
+}
+
+// Текст после выгрузки из Google: без служебного знака в начале, без пустых «страниц» из подчёркиваний
+// и без длинных пустот, которые оставляет распознавание сканов.
+export function tidyText(raw: string, maxChars = 400_000): string {
+  return raw
+    .replace(/^﻿/, "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/^[ \t]*_{8,}[ \t]*$/gm, "")
+    .replace(/[ \t]+\n/g, "\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+    .slice(0, maxChars);
+}

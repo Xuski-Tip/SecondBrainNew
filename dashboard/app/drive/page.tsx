@@ -5,7 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { type DragEvent, type FormEvent, Suspense, useRef, useState } from "react";
 import { Icon } from "@/components/Icon";
 import { useAccess } from "@/lib/access";
-import { type DriveItem, type Listing, formatSize, kindLabel } from "@/lib/files";
+import { type DriveItem, type Listing, formatSize, kindLabel, searchLabel } from "@/lib/files";
 import { FilesError, filesCall, openFile, uploadFile } from "@/lib/filesApi";
 import { formatDateTime } from "@/lib/format";
 import { useLoad } from "@/lib/useLoad";
@@ -302,6 +302,7 @@ function Drive() {
                   <span>{kindLabel(item)}</span>
                   {item.size !== null && <span>{formatSize(item.size)}</span>}
                   {item.modified && <span>изменён {formatDateTime(item.modified)}</span>}
+                  {item.search && <span>{searchLabel(item.search)}</span>}
                 </div>
               </div>
               <div className="file-actions">

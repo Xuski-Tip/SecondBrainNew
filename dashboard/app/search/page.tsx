@@ -36,7 +36,7 @@ function Results() {
       {data && query && (
         <ul className="rows">
           {data.length === 0 && (
-            <li className="empty">Ничего не нашлось. Попробуйте другие слова: поиск идёт по словам, а не по смыслу.</li>
+            <li className="empty">Ничего не нашлось. Попробуйте другие слова или спросите короче.</li>
           )}
           {data.map((hit) => (
             <RecordRow key={hit.document_id} item={{

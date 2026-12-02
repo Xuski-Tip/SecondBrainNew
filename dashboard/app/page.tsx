@@ -18,7 +18,7 @@ export default function HomePage() {
       {canSearch ? (
         <>
           <AskBox />
-          <p className="muted small home-hint">Ищет по записям сессий и заметкам. Свежее стоит выше.</p>
+          <p className="muted small home-hint">Ищет по записям сессий, заметкам и файлам с диска. Свежее стоит выше.</p>
         </>
       ) : (
         <p className="muted home-hint">

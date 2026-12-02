@@ -16,7 +16,10 @@ import {
   type Access, allowed, allowedOrigin, attachment, cleanMime, cleanName, cleanSize, exportFormat, FOLDER_MIME,
   isDriveId, isGoogleNative, itemKind, MAX_DOWNLOAD_BYTES, parseDriveLink, sectionFolderName,
 } from "../_shared/files.ts";
+import { embeddingsReady } from "../_shared/embed.ts";
 import { DRIVE_SCOPE, GoogleAuthError, ownerToken, serviceAccountEmail, serviceAccountToken } from "../_shared/google.ts";
+import { tidyText } from "../_shared/files.ts";
+import { extract, type IndexContext, runIndex, workFolder } from "./indexer.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -392,9 +395,11 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
       const where = await locate(folderId, root, access);
       if (where.meta.mimeType !== FOLDER_MIME || !allowed(access, where.sectionId, "read")) throw NOT_FOUND();
       const page = await listChildren(root, folderId, pageToken);
+      // Попал ли файл в поиск. Вне разделов файлы не разбираются, там отметки нет.
+      const indexed = where.sectionId === null ? new Map<string, IndexRow>() : await indexState(page.files);
       return {
         trail: where.trail,
-        items: page.files.map((file) => item(file, where.sectionId)),
+        items: page.files.map((file) => ({ ...item(file, where.sectionId), search: searchState(file, indexed, where.sectionId) })),
         can_write: allowed(access, where.sectionId, "write"),
         next_page_token: page.next,
       };
@@ -455,6 +460,25 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
   }
 }
 
+type IndexRow = { file_id: string; status: string; note: string | null; modified: string };
+
+async function indexState(files: Meta[]): Promise<Map<string, IndexRow>> {
+  const ids = files.filter((file) => file.mimeType !== FOLDER_MIME).map((file) => file.id);
+  if (ids.length === 0) return new Map();
+  // Отметка — подсказка, а не доступ: если её не удалось получить, список всё равно показывается.
+  const rows = await rpc<IndexRow[]>("files_index_status", { p_file_ids: ids }).catch(() => [] as IndexRow[]);
+  return new Map(rows.map((row) => [row.file_id, row]));
+}
+
+// indexed — текст файла находится поиском; pending — ещё не разобран или изменился после разбора;
+// skipped — текста из такого файла не достать (note говорит почему); failed — прочитать не удалось.
+function searchState(file: Meta, indexed: Map<string, IndexRow>, sectionId: number | null) {
+  if (file.mimeType === FOLDER_MIME || sectionId === null) return null;
+  const row = indexed.get(file.id);
+  if (!row || row.modified !== file.modifiedTime) return { status: "pending", note: null };
+  return { status: row.status, note: row.status === "skipped" ? row.note : null };
+}
+
 // Отдаёт содержимое файла. Документы Google выгружаются в PDF или XLSX: как есть они не скачиваются.
 async function download(body: Record<string, unknown>, userId: string): Promise<Response> {
   const access = await rpc<Access>("files_access", { p_user_id: userId });
@@ -507,7 +531,10 @@ async function download(body: Record<string, unknown>, userId: string): Promise<
 // ---------------------------------------------------------------------------
 
 async function health(): Promise<unknown> {
-  const base = { sa_key: Boolean(serviceAccountEmail(SA_KEY)), service_account: serviceAccountEmail(SA_KEY), owner_login: OWNER_READY };
+  const base = {
+    sa_key: Boolean(serviceAccountEmail(SA_KEY)), service_account: serviceAccountEmail(SA_KEY), owner_login: OWNER_READY,
+    embeddings: embeddingsReady,
+  };
   const root = await loadRoot();
   if (!root) return { ...base, mode: null };
   try {
@@ -566,8 +593,104 @@ async function selftest(): Promise<unknown> {
   return steps;
 }
 
+function indexContext(root: Root, budgetMs: number): IndexContext {
+  return {
+    mode: root.mode,
+    rootId: root.id,
+    google: (url, init) => google(root.mode, url, init),
+    rpc,
+    deadline: Date.now() + budgetMs,
+  };
+}
+
+// Проверка извлечения текста на настоящем Google: присланные образцы кладутся во временную папку,
+// из каждого достаётся текст тем же путём, что у разборщика, после чего папка уходит в корзину.
+// В базу при этом ничего не пишется.
+async function extractSelftest(body: Record<string, unknown>): Promise<unknown> {
+  const root = await requireRoot();
+  const ctx = indexContext(root, 100_000);
+  const samples = Array.isArray(body.samples) ? body.samples.slice(0, 8) : [];
+  const folder = await createFolder(root.mode, `selftest ${new Date().toISOString()}`, root.id);
+  const out: Record<string, unknown>[] = [];
+  try {
+    for (const sample of samples as Record<string, unknown>[]) {
+      const name = cleanName(sample.name) ?? "образец";
+      const mime = cleanMime(sample.mime);
+      const started = Date.now();
+      try {
+        const bytes = Uint8Array.from(atob(String(sample.base64 ?? "")), (c) => c.charCodeAt(0));
+        const session = await uploadSession(root.mode, folder.id, name, mime, bytes.length, SITE);
+        const put = await fetch(session, { method: "PUT", headers: { "Content-Type": mime }, body: bytes });
+        const uploaded = await put.json() as { id: string };
+        const meta = await getMeta(root.mode, uploaded.id);
+        const result = await extract(ctx, {
+          id: meta.id, name: meta.name, mimeType: meta.mimeType, size: meta.size, modifiedTime: meta.modifiedTime ?? "", sectionId: 10,
+        }, () => workFolder(ctx));
+        out.push("text" in result
+          ? { name, ms: Date.now() - started, chars: tidyText(result.text).length, text: tidyText(result.text).slice(0, 160) }
+          : { name, ms: Date.now() - started, skip: result.skip });
+      } catch (err) {
+        out.push({ name, ms: Date.now() - started, error: (err as Error).message.slice(0, 200) });
+      }
+    }
+  } finally {
+    await google(root.mode, fileUrl(folder.id, { fields: "id" }), {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }),
+    }).catch(() => undefined);
+  }
+  return { samples: out };
+}
+
+// Сквозная проверка разборщика: файл кладётся во «Входящие», разбирается, находится поиском,
+// уходит в корзину и после следующего прохода пропадает из поиска. После проверки в базе ничего не остаётся.
+async function indexSelftest(): Promise<unknown> {
+  const root = await requireRoot();
+  const sections = await rpc<{ id: number; folder_id: string }[]>("files_sections");
+  const inbox = sections.find((section) => section.id === 10);
+  if (!inbox) return { error: "section folders are not created yet" };
+  // Слово, которого нет больше нигде: по нему видно, что нашёлся именно этот файл.
+  const word = `zqcheck${Date.now()}`;
+  const bytes = new TextEncoder().encode(`Самопроверка разборщика ${word}. Файл создан системой и сразу удаляется.`);
+  const session = await uploadSession(root.mode, inbox.folder_id, `самопроверка ${word}.txt`, "text/plain", bytes.length, SITE);
+  const file = await (await fetch(session, { method: "PUT", headers: { "Content-Type": "text/plain" }, body: bytes })).json() as { id: string };
+  const out: Record<string, unknown> = {};
+  const docs = async () => (await db.from("documents").select("id, section_id, title").eq("source", "gdrive").eq("source_ref", file.id)).data ?? [];
+  const search = async () => {
+    const { data: admin } = await db.from("space_members").select("user_id")
+      .eq("space_id", "00000000-0000-0000-0000-000000000001").eq("role", "admin").limit(1).single();
+    const hits = await rpc<{ title: string }[]>("agent_search", {
+      p_user_id: admin?.user_id, p_query: word, p_embedding: null, p_space_id: null, p_limit: 5, p_project: null,
+    });
+    return hits.map((hit) => hit.title);
+  };
+  try {
+    out.first_pass = await runIndex(indexContext(root, 60_000), 8);
+    out.status = await rpc("files_index_status", { p_file_ids: [file.id] });
+    out.document = await docs();
+    out.search_hits = await search();
+  } finally {
+    await google(root.mode, fileUrl(file.id, { fields: "id" }), {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }),
+    }).catch((err) => { out.trash_error = (err as Error).message; });
+  }
+  out.second_pass = await runIndex(indexContext(root, 30_000), 8);
+  out.documents_left = (await docs()).length;
+  out.search_hits_after = await search();
+  return out;
+}
+
 async function service(body: Record<string, unknown>): Promise<unknown> {
   switch (body.action) {
+    case "index": {
+      const root = await loadRoot();
+      // Диск не подключён — разбирать нечего, но отпечатки смысла для сессий всё равно досчитываются.
+      if (!root) return { connected: false };
+      return await runIndex(indexContext(root, 95_000), 8);
+    }
+    case "extract_selftest":
+      return await extractSelftest(body);
+    case "index_selftest":
+      return await indexSelftest();
     case "connect_personal": {
       const result = await connectPersonal();
       await log(null, "connect", "personal", result.root_name, null);
@@ -598,9 +721,9 @@ function failure(err: unknown): Response {
   return reply({ error: "Не получилось выполнить действие. Попробуйте позже." }, 500);
 }
 
-async function readBody(req: Request): Promise<Record<string, unknown>> {
+async function readBody(req: Request, limit = 10_000): Promise<Record<string, unknown>> {
   const raw = await req.text();
-  if (raw.length > 10_000) throw new Refused("Запрос слишком большой.", 413);
+  if (raw.length > limit) throw new Refused("Запрос слишком большой.", 413);
   let body: unknown;
   try {
     body = JSON.parse(raw || "{}");
@@ -621,7 +744,8 @@ Deno.serve(async (req: Request) => {
     const { data: ok, error } = await db.rpc("cards_check_secret", { p_secret: secret });
     if (error || !ok) return reply({ error: "unauthorized" }, 401);
     try {
-      return reply(await service(await readBody(req)));
+      // Служебный запрос может нести небольшие образцы файлов для самопроверки.
+      return reply(await service(await readBody(req, 2_000_000)));
     } catch (err) {
       return failure(err);
     }
