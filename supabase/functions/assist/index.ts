@@ -27,8 +27,9 @@ const BASE_URL = (env("ASSIST_BASE_URL") || env("LLM_BASE_URL")).replace(/\/+$/,
 const MODEL = env("ASSIST_MODEL") || env("LLM_MODEL");
 const READY = Boolean(API_KEY && MODEL) && /^https:\/\//.test(BASE_URL);
 // Сколько модели думать перед ответом. Здесь ответ собирается из готовых материалов, долгое раздумье только
-// задерживает первые слова. «off» отключает параметр совсем.
-const EFFORT = env("ASSIST_EFFORT") || "low";
+// задерживает первые слова. На нынешней модели замер 2026-12-02 дал до первых слов: none — 17 с, без параметра — 34 с,
+// low — 31–42 с, minimal — 53 с; качество ответа одинаковое. «off» отключает параметр совсем.
+const EFFORT = env("ASSIST_EFFORT") || "none";
 // Модель параметр не приняла: в этом запуске функции больше его не шлём.
 let effortRejected = false;
 
