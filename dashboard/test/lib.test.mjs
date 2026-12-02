@@ -57,7 +57,7 @@ describe("ago", () => {
 
 describe("tabOf", () => {
   it("сопоставляет адрес страницы разделу, который можно скрыть", () => {
-    assert.equal(tabOf("/"), "overview");
+    assert.equal(tabOf("/overview"), "overview");
     assert.equal(tabOf("/graph"), "graph");
     assert.equal(tabOf("/projects/foodflow"), "projects");
     assert.equal(tabOf("/records/11111111-2222-3333-4444-555555555555"), "records");
@@ -66,6 +66,8 @@ describe("tabOf", () => {
 
   it("настройки, поиск и управление пользователями в список скрываемых не входят", () => {
     for (const page of ["/settings", "/search", "/admin"]) assert.equal(tabOf(page), null);
+    // Главная с полем поиска открыта всегда; похожие адреса за вкладку не принимаются.
+    for (const page of ["/", "/overviews", "/drivers", "/newest"]) assert.equal(tabOf(page), null, page);
   });
 
   it("настройки и управление пользователями открыты только администратору", () => {
@@ -75,7 +77,7 @@ describe("tabOf", () => {
 
   it("закрытый раздел ведёт на первый открытый, а не на настройки", () => {
     const all = TABS.map((tab) => tab.key);
-    assert.equal(firstOpen({ isAdmin: false, hidden: [] }), "/");
+    assert.equal(firstOpen({ isAdmin: false, hidden: [] }), "/overview");
     assert.equal(firstOpen({ isAdmin: false, hidden: ["overview", "graph"] }), "/projects");
     assert.equal(firstOpen({ isAdmin: false, hidden: all }), null);
     assert.equal(firstOpen({ isAdmin: true, hidden: all }), "/settings");

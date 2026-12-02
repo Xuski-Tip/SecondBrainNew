@@ -104,8 +104,11 @@ export default function Shell({ children }: { children: ReactNode }) {
     <AccessContext.Provider value={access}>
       <div className="shell">
         <aside className="side">
-          <Link href={fallback ?? "/"} className="brand"><Mark />SBRezat</Link>
+          <Link href="/" className="brand"><Mark />SBRezat</Link>
           <nav aria-label="Разделы">
+            {canSearch && (
+              <Link href="/" aria-current={isActive("/") ? "page" : undefined}><Icon name="search" />Поиск</Link>
+            )}
             {visible.map((item) => (
               <Link key={item.href} href={item.href} aria-current={isActive(item.href) ? "page" : undefined}>
                 <Icon name={item.key} />{item.label}
