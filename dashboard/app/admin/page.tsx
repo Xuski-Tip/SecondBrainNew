@@ -28,10 +28,7 @@ const ROLE_HELP: Record<string, string> = {
   reader: "читает открытые ему разделы, ничего не меняет",
   editor: "читает открытые разделы, сохраняет заметки и сессии",
   admin: "видит все разделы и управляет пользователями",
-  [INVESTOR]: "видит через Claude только отмеченные проекты, но по ним всё: пересказ и записи",
 };
-
-const LEVELS: Record<string, string> = { ...ROLE_LABEL, [INVESTOR]: INVESTOR_LABEL };
 
 export default function AdminPage() {
   const access = useAccess();
@@ -68,9 +65,8 @@ export default function AdminPage() {
 
   async function create(event: FormEvent) {
     event.preventDefault();
-    // Инвестор сессий не отправляет вовсе, поэтому выключатель к нему не относится.
     const sections = role === "reader" || role === "editor" ? PRESETS[preset]?.grants ?? [] : [];
-    const payload = { email: email.trim(), password, role, sync: role === INVESTOR ? true : sync, sections };
+    const payload = { email: email.trim(), password, role, sync, sections };
     if (await run("create", payload, `Пользователь ${email.trim()} создан.`)) {
       setEmail("");
       setPassword("");
@@ -133,7 +129,7 @@ export default function AdminPage() {
         <label>
           Роль
           <select value={role} onChange={(e) => setRole(e.target.value)}>
-            {Object.entries(LEVELS).map(([id, label]) => <option key={id} value={id}>{label} — {ROLE_HELP[id]}</option>)}
+            {Object.entries(ROLE_LABEL).map(([id, label]) => <option key={id} value={id}>{label} — {ROLE_HELP[id]}</option>)}
           </select>
         </label>
         {(role === "reader" || role === "editor") && (
@@ -147,12 +143,10 @@ export default function AdminPage() {
             </select>
           </label>
         )}
-        {role !== INVESTOR && (
-          <label className="check">
-            <input type="checkbox" checked={sync} onChange={(e) => setSync(e.target.checked)} />
-            Отправлять сессии этого человека в базу
-          </label>
-        )}
+        <label className="check">
+          <input type="checkbox" checked={sync} onChange={(e) => setSync(e.target.checked)} />
+          Отправлять сессии этого человека в базу
+        </label>
         <p className="muted small" style={{ margin: 0 }}>
           Письмо не отправляется: передайте человеку email и пароль сами. Сменить пароль позже можно здесь же,
           в карточке пользователя.
@@ -181,7 +175,9 @@ export default function AdminPage() {
                   <select value={user.investor ? INVESTOR : user.role ?? ""} disabled={self || busy}
                     onChange={(e) => run("set_role", { user_id: user.id, role: e.target.value }, `Уровень доступа для ${user.email} изменён.`)}>
                     {!user.role && !user.investor && <option value="">нет доступа</option>}
-                    {Object.entries(LEVELS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
+                    {/* Уровень «Инвестор» новым людям не выдаётся; у тех, у кого он уже есть, его можно только сменить. */}
+                    {user.investor && <option value={INVESTOR}>{INVESTOR_LABEL} — больше не выдаётся</option>}
+                    {Object.entries(ROLE_LABEL).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
                   </select>
                   {self && <span className="small">Свою роль изменить нельзя, чтобы база не осталась без администратора.</span>}
                 </label>
@@ -189,7 +185,8 @@ export default function AdminPage() {
                 {user.investor ? (
                   <fieldset style={{ border: 0, padding: 0, margin: 0 }}>
                     <legend className="muted small" style={{ padding: 0, marginBottom: 4 }}>
-                      Открытые проекты{user.project_ids.length === 0 && " — пока ни одного, человек ничего не увидит"}
+                      Видит через Claude только эти проекты{user.project_ids.length === 0 && " — пока ни одного"}.
+                      Чтобы дать обычный доступ, смените уровень.
                     </legend>
                     <div className="checks">
                       {projects.map((project) => (
@@ -297,20 +294,10 @@ export default function AdminPage() {
         продолжившаяся сессия уходит целиком.
       </p>
 
-      <h2>Инвесторы</h2>
+      <h2>Подключение к Claude</h2>
       <p>
-        Инвестор не видит сайт и общую базу. Он подключает базу к своему Claude и спрашивает обычным языком,
-        как идёт работа и какие есть задачи. Отмеченный проект открывается ему целиком: пересказ работы, решения,
-        задачи, исправления и полный текст записей. Остальные проекты он не видит совсем.
-      </p>
-      <p>
-        Запись — это рабочая сессия целиком, с перепиской и фрагментами кода. Ключи и пароли в записях скрыты ещё при сборе,
-        остальное инвестор увидит как есть. Отметка проекта действует сразу; чтобы Claude увидел новый проект,
-        инвестору достаточно спросить заново.
-      </p>
-      <p className="muted small">
-        Создайте пользователя с уровнем «Инвестор», отметьте ему проекты и передайте адрес сайта, email и пароль.
-        Инструкцию по подключению он увидит сам после входа на сайт.
+        Подключить базу к своему Claude может каждый: инструкция лежит в меню, пункт «Подключить Claude».
+        Через Claude человек видит то же, что на сайте, — записи открытых ему разделов и свои собственные.
       </p>
 
       <p className="muted small" style={{ marginTop: 24 }}>

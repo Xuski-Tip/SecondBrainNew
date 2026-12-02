@@ -117,7 +117,8 @@ export default function Shell({ children }: { children: ReactNode }) {
             {canSearch && access.sections.length > 0 && (
               <Suspense fallback={null}><SectionNav sections={access.sections} /></Suspense>
             )}
-            {manage.length > 0 && visible.length > 0 && <span className="gap" aria-hidden="true" />}
+            <span className="gap" aria-hidden="true" />
+            <Link href="/connect" aria-current={isActive("/connect") ? "page" : undefined}><Icon name="link" />Подключить Claude</Link>
             {manage.map((item) => (
               <Link key={item.href} href={item.href} aria-current={isActive(item.href) ? "page" : undefined}>
                 <Icon name={item.key} />{item.label}
