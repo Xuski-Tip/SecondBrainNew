@@ -1,18 +1,22 @@
-// Вкладка Google Drive. Сайт показывает общий диск компании и меняет его через эту функцию.
+// Вкладка Google Drive. Сайт показывает диск компании и меняет его через эту функцию.
 //
-// В Google люди не входят: все обращения идут от сервисного аккаунта, которому открыт общий диск.
-// Поэтому права проверяются здесь, при каждом обращении и по тем же разделам, что и записи базы:
-// папка верхнего уровня на диске — это раздел. Для любого файла функция поднимается по папкам вверх,
-// находит раздел и сверяется со списком разделов человека (public.files_access).
+// В Google люди не входят: все обращения идут от имени системы. Поэтому права проверяются здесь,
+// при каждом обращении и по тем же разделам, что и записи базы: папка верхнего уровня на диске — это раздел.
+// Для любого файла функция поднимается по папкам до корня хранилища, находит раздел и сверяется
+// со списком разделов человека (public.files_access). Файл, не лежащий под корнем, для вкладки не существует.
 //
-// Секрет: GDRIVE_SA_KEY (JSON-ключ сервисного аккаунта). Какой диск подключён, хранится в базе.
+// Хранить файлы можно двумя способами (public.files_root_set):
+//   shared   — общий диск Google Workspace, вход сервисного аккаунта. Секрет: GDRIVE_SA_KEY.
+//   personal — папка в обычном Google Drive, вход от имени владельца диска с правом drive.file
+//              (система видит только созданное ею самой). Секреты: GDRIVE_CLIENT_ID, GDRIVE_CLIENT_SECRET,
+//              GDRIVE_REFRESH_TOKEN — те же, что у выгрузки записей.
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import {
   type Access, allowed, allowedOrigin, attachment, cleanMime, cleanName, cleanSize, exportFormat, FOLDER_MIME,
   isDriveId, isGoogleNative, itemKind, MAX_DOWNLOAD_BYTES, parseDriveLink, sectionFolderName,
 } from "../_shared/files.ts";
-import { DRIVE_SCOPE, serviceAccountEmail, serviceAccountToken } from "../_shared/google.ts";
+import { DRIVE_SCOPE, GoogleAuthError, ownerToken, serviceAccountEmail, serviceAccountToken } from "../_shared/google.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -20,13 +24,25 @@ if (!SUPABASE_URL || !SERVICE_KEY) {
   throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY not configured");
 }
 const db = createClient(SUPABASE_URL, SERVICE_KEY, { auth: { persistSession: false, autoRefreshToken: false } });
-const SA_KEY = (Deno.env.get("GDRIVE_SA_KEY") ?? "").trim();
+
+const env = (name: string) => (Deno.env.get(name) ?? "").trim();
+const SA_KEY = env("GDRIVE_SA_KEY");
+const CLIENT_ID = env("GDRIVE_CLIENT_ID");
+const CLIENT_SECRET = env("GDRIVE_CLIENT_SECRET");
+const REFRESH_TOKEN = env("GDRIVE_REFRESH_TOKEN");
+const OWNER_READY = Boolean(CLIENT_ID && CLIENT_SECRET && REFRESH_TOKEN);
 
 const API = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 const FIELDS = "id,name,mimeType,parents,trashed,driveId,size,modifiedTime,webViewLink";
+const PERSONAL_ROOT_NAME = "SBRezat — файлы";
+const SITE = "https://second-brain-tau-three.vercel.app";
 const RATE_LIMIT_PER_MIN = 120;
 const MAX_DEPTH = 40;
+
+type Mode = "shared" | "personal";
+// Корень хранилища: общий диск целиком или одна папка обычного диска.
+type Root = { mode: Mode; id: string };
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -48,6 +64,7 @@ class Refused extends Error {
 
 const NOT_FOUND = () => new Refused("Такого файла нет или у вас нет к нему доступа.", 404);
 const NO_WRITE = () => new Refused("В этом разделе вам нельзя менять файлы.", 403);
+const NOT_CONNECTED = () => new Refused("Google Drive ещё не подключён.", 503, "not_configured");
 
 const hits = new Map<string, { count: number; resetAt: number }>();
 function rateLimited(key: string): boolean {
@@ -86,8 +103,12 @@ class DriveError extends Error {
   }
 }
 
-async function google(url: string, init: RequestInit = {}): Promise<Response> {
-  const token = await serviceAccountToken(SA_KEY, DRIVE_SCOPE);
+const ready = (mode: Mode) => (mode === "shared" ? Boolean(SA_KEY) : OWNER_READY);
+
+async function google(mode: Mode, url: string, init: RequestInit = {}): Promise<Response> {
+  const token = mode === "shared"
+    ? await serviceAccountToken(SA_KEY, DRIVE_SCOPE)
+    : await ownerToken(CLIENT_ID, CLIENT_SECRET, REFRESH_TOKEN);
   const res = await fetch(url, {
     ...init,
     headers: { ...(init.headers ?? {}), Authorization: `Bearer ${token}` },
@@ -100,23 +121,36 @@ async function google(url: string, init: RequestInit = {}): Promise<Response> {
 const fileUrl = (id: string, query: Record<string, string> = {}) =>
   `${API}/files/${encodeURIComponent(id)}?${new URLSearchParams({ supportsAllDrives: "true", ...query })}`;
 
-async function getMeta(id: string): Promise<Meta> {
+async function getMeta(mode: Mode, id: string): Promise<Meta> {
   try {
-    return await (await google(fileUrl(id, { fields: FIELDS }))).json() as Meta;
+    return await (await google(mode, fileUrl(id, { fields: FIELDS }))).json() as Meta;
   } catch (err) {
     if (err instanceof DriveError && err.status === 404) throw NOT_FOUND();
     throw err;
   }
 }
 
-let driveCache: { id: string | null; until: number } | null = null;
-async function sharedDriveId(): Promise<string> {
-  if (!SA_KEY) throw new Refused("Google Drive ещё не подключён.", 503, "not_configured");
-  if (!driveCache || driveCache.until < Date.now()) {
-    driveCache = { id: await rpc<string | null>("drive_setting_get", { p_key: "shared_drive_id" }), until: Date.now() + 30_000 };
+let rootCache: { root: Root | null; until: number } | null = null;
+async function loadRoot(): Promise<Root | null> {
+  if (!rootCache || rootCache.until < Date.now()) {
+    const mode = await rpc<string | null>("drive_setting_get", { p_key: "files_mode" });
+    const id = await rpc<string | null>("drive_setting_get", { p_key: "files_root_id" });
+    const valid = (mode === "shared" || mode === "personal") && isDriveId(id) && ready(mode);
+    rootCache = { root: valid ? { mode: mode as Mode, id: id as string } : null, until: Date.now() + 30_000 };
   }
-  if (!driveCache.id) throw new Refused("Google Drive ещё не подключён.", 503, "not_configured");
-  return driveCache.id;
+  return rootCache.root;
+}
+
+async function requireRoot(): Promise<Root> {
+  const root = await loadRoot();
+  if (!root) throw NOT_CONNECTED();
+  return root;
+}
+
+async function saveRoot(root: Root): Promise<void> {
+  await rpc("files_root_set", { p_mode: root.mode, p_root_id: root.id });
+  rootCache = null;
+  ancestors.clear();
 }
 
 // Папки-предки меняются редко, поэтому минуту помним, кто чей родитель: без этого каждое открытие
@@ -125,28 +159,30 @@ const ancestors = new Map<string, { name: string; parent: string | null; until: 
 
 type Located = { meta: Meta; sectionId: number | null; trail: { id: string; name: string }[] };
 
-// Находит файл на подключённом диске и раздел, в котором он лежит. trail — путь от раздела до самого файла.
-async function locate(id: string, driveId: string, access: Access): Promise<Located> {
+// Находит файл в хранилище и раздел, в котором он лежит. trail — путь от верхней папки до самого файла.
+// Подъём идёт до самого корня: так проверяется, что файл действительно лежит в хранилище,
+// а не просто виден учётной записи, от имени которой работает функция.
+async function locate(id: string, root: Root, access: Access): Promise<Located> {
+  if (id === root.id) throw NOT_FOUND();
   const sectionOf = new Map(access.sections.filter((s) => s.folder_id).map((s) => [s.folder_id as string, s.id]));
-  const meta = await getMeta(id);
-  // Сервисному аккаунту могут быть открыты и другие папки; вкладка работает только с подключённым диском.
-  if (meta.driveId !== driveId || meta.trashed) throw NOT_FOUND();
+  const meta = await getMeta(root.mode, id);
+  if (meta.trashed || (root.mode === "shared" && meta.driveId !== root.id)) throw NOT_FOUND();
 
   const trail = [{ id: meta.id, name: meta.name }];
   let sectionId = sectionOf.get(meta.id) ?? null;
   let parent = meta.parents?.[0] ?? null;
-  for (let depth = 0; sectionId === null && parent && parent !== driveId; depth += 1) {
-    if (depth > MAX_DEPTH) throw NOT_FOUND();
+  for (let depth = 0; parent !== root.id; depth += 1) {
+    if (!parent || depth > MAX_DEPTH) throw NOT_FOUND();
     let node = ancestors.get(parent);
     if (!node || node.until < Date.now()) {
-      const up = await getMeta(parent);
-      if (up.driveId !== driveId || up.trashed) throw NOT_FOUND();
+      const up = await getMeta(root.mode, parent);
+      if (up.trashed || (root.mode === "shared" && up.driveId !== root.id)) throw NOT_FOUND();
       node = { name: up.name, parent: up.parents?.[0] ?? null, until: Date.now() + 60_000 };
       if (ancestors.size > 5_000) ancestors.clear();
       ancestors.set(parent, node);
     }
     trail.unshift({ id: parent, name: node.name });
-    sectionId = sectionOf.get(parent) ?? null;
+    if (sectionId === null) sectionId = sectionOf.get(parent) ?? null;
     parent = node.parent;
   }
   return { meta, sectionId, trail };
@@ -165,63 +201,93 @@ function item(meta: Meta, sectionId: number | null = null) {
   };
 }
 
-async function listChildren(parent: string, driveId: string, pageToken: string | null) {
+async function listChildren(root: Root, parent: string, pageToken: string | null) {
   const query = new URLSearchParams({
     q: `'${parent}' in parents and trashed = false`,
-    corpora: "drive",
-    driveId,
-    includeItemsFromAllDrives: "true",
     supportsAllDrives: "true",
     orderBy: "folder,name_natural",
     pageSize: "200",
     fields: `nextPageToken,files(${FIELDS})`,
+    ...(root.mode === "shared" ? { corpora: "drive", driveId: root.id, includeItemsFromAllDrives: "true" } : {}),
     ...(pageToken ? { pageToken } : {}),
   });
-  const page = await (await google(`${API}/files?${query}`)).json() as { files?: Meta[]; nextPageToken?: string };
+  const page = await (await google(root.mode, `${API}/files?${query}`)).json() as { files?: Meta[]; nextPageToken?: string };
   return { files: page.files ?? [], next: page.nextPageToken ?? null };
 }
 
-async function createFolder(name: string, parent: string): Promise<Meta> {
-  const res = await google(`${API}/files?${new URLSearchParams({ supportsAllDrives: "true", fields: FIELDS })}`, {
+// parent = null — корень личного диска владельца; так создаётся только корневая папка хранилища.
+async function createFolder(mode: Mode, name: string, parent: string | null): Promise<Meta> {
+  const res = await google(mode, `${API}/files?${new URLSearchParams({ supportsAllDrives: "true", fields: FIELDS })}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, mimeType: FOLDER_MIME, parents: [parent] }),
+    body: JSON.stringify({ name, mimeType: FOLDER_MIME, ...(parent ? { parents: [parent] } : {}) }),
   });
   return await res.json() as Meta;
 }
 
-async function folderAlive(id: string, driveId: string): Promise<boolean> {
+async function folderAlive(mode: Mode, id: string): Promise<Meta | null> {
   try {
-    const meta = await (await google(fileUrl(id, { fields: "id,trashed,driveId,mimeType" }))).json() as Meta;
-    return meta.trashed !== true && meta.driveId === driveId && meta.mimeType === FOLDER_MIME;
+    const meta = await (await google(mode, fileUrl(id, { fields: FIELDS }))).json() as Meta;
+    return meta.trashed !== true && meta.mimeType === FOLDER_MIME ? meta : null;
   } catch (err) {
-    if (err instanceof DriveError && err.status === 404) return false;
+    if (err instanceof DriveError && err.status === 404) return null;
     throw err;
   }
 }
 
-// Заводит на диске папки разделов, которых ещё нет. Делается только при заходе администратора:
+// Заводит в корне папки разделов, которых ещё нет. Делается только при заходе администратора:
 // два одновременных захода обычных пользователей иначе создали бы папки-двойники.
-async function ensureSectionFolders(access: Access, driveId: string): Promise<void> {
-  const top = await listChildren(driveId, driveId, null);
+async function ensureSectionFolders(access: Access, root: Root): Promise<void> {
+  const top = await listChildren(root, root.id, null);
   for (const section of access.sections) {
-    if (section.folder_id && await folderAlive(section.folder_id, driveId)) continue;
+    if (section.folder_id && top.files.some((file) => file.id === section.folder_id)) continue;
+    if (section.folder_id && await folderAlive(root.mode, section.folder_id)) continue;
     const name = sectionFolderName(section.id, section.name);
-    // Папку с таким именем мог создать человек прямо в Google или прошлый заход: берём её, а не плодим вторую.
+    // Папку с таким именем мог создать прошлый заход: берём её, а не плодим вторую.
     const existing = top.files.find((file) => file.mimeType === FOLDER_MIME && file.name === name);
-    const folder = existing ?? await createFolder(name, driveId);
+    const folder = existing ?? await createFolder(root.mode, name, root.id);
     await rpc("files_section_folder_set", { p_section_id: section.id, p_folder_id: folder.id });
     section.folder_id = folder.id;
   }
+}
+
+// Открывает заявку на загрузку одного файла в одну папку. Её адрес сам служит пропуском,
+// поэтому файл идёт из браузера прямо в Google, а ключи системы из функции не выходят.
+async function uploadSession(mode: Mode, parent: string, name: string, mime: string, size: number, site: string): Promise<string> {
+  const res = await google(mode, `${UPLOAD}?${new URLSearchParams({ uploadType: "resumable", supportsAllDrives: "true", fields: "id,name" })}`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json; charset=UTF-8",
+      "X-Upload-Content-Type": mime,
+      "X-Upload-Content-Length": String(size),
+      Origin: site,
+    },
+    body: JSON.stringify({ name, parents: [parent] }),
+  });
+  const url = res.headers.get("Location") ?? "";
+  if (!url.startsWith("https://www.googleapis.com/upload/drive/")) throw new Error("no upload session");
+  return url;
+}
+
+// Переводит хранение в обычный Google Drive: файлы лягут в папку, которую система создаёт сама.
+async function connectPersonal(): Promise<{ root_name: string }> {
+  if (!OWNER_READY) throw new Refused("На сервере не задан вход в Google от имени владельца диска.", 503, "not_configured");
+  const mode = await rpc<string | null>("drive_setting_get", { p_key: "files_mode" });
+  const saved = await rpc<string | null>("drive_setting_get", { p_key: "files_root_id" });
+  // Прежнюю папку берём, только если она и была папкой обычного диска и до сих пор жива.
+  const kept = mode === "personal" && isDriveId(saved) ? await folderAlive("personal", saved) : null;
+  const folder = kept ?? await createFolder("personal", PERSONAL_ROOT_NAME, null);
+  await saveRoot({ mode: "personal", id: folder.id });
+  return { root_name: folder.name };
 }
 
 // ---------------------------------------------------------------------------
 // Действия
 // ---------------------------------------------------------------------------
 
-function driveId(body: Record<string, unknown>, key: string, required: true): string;
-function driveId(body: Record<string, unknown>, key: string, required?: false): string | null;
-function driveId(body: Record<string, unknown>, key: string, required = false): string | null {
+function idOf(body: Record<string, unknown>, key: string, required: true): string;
+function idOf(body: Record<string, unknown>, key: string, required?: false): string | null;
+function idOf(body: Record<string, unknown>, key: string, required = false): string | null {
   const value = body[key];
   if (value === undefined || value === null || value === "") {
     if (required) throw new Refused("Некорректный запрос.");
@@ -237,10 +303,15 @@ function nameOf(body: Record<string, unknown>): string {
   return name;
 }
 
-async function log(userId: string, action: string, fileId: string, name: string, sectionId: number | null) {
+async function log(userId: string | null, action: string, fileId: string, name: string, sectionId: number | null) {
   // Журнал не должен ломать само действие: оно уже выполнено в Google.
   await rpc("files_log_add", { p_user_id: userId, p_action: action, p_file_id: fileId, p_name: name, p_section_id: sectionId })
     .catch(() => undefined);
+}
+
+async function rootName(root: Root): Promise<string | null> {
+  const url = root.mode === "shared" ? `${API}/drives/${encodeURIComponent(root.id)}?fields=name` : fileUrl(root.id, { fields: "name" });
+  return await google(root.mode, url).then((res) => res.json()).then((body) => String(body.name ?? "")).catch(() => null);
 }
 
 async function handle(action: string, body: Record<string, unknown>, userId: string, origin: string | null): Promise<unknown> {
@@ -248,26 +319,34 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
   if (access.role === null) throw new Refused("Диск доступен только участникам общей базы.", 403);
   const isAdmin = access.role === "admin";
 
-  // Подключение диска — единственное, что работает до того, как диск задан.
+  // Подключение хранилища — единственное, что работает до того, как оно задано.
+  if (["setup", "connect", "connect_personal"].includes(action) && !isAdmin) {
+    throw new Refused("Это доступно только администратору.", 403);
+  }
+
   if (action === "setup") {
-    if (!isAdmin) throw new Refused("Это доступно только администратору.", 403);
-    const current = SA_KEY ? await rpc<string | null>("drive_setting_get", { p_key: "shared_drive_id" }) : null;
-    let name: string | null = null;
-    if (current) {
-      name = await google(`${API}/drives/${encodeURIComponent(current)}?fields=name`)
-        .then((res) => res.json()).then((drive) => String(drive.name ?? "")).catch(() => null);
-    }
-    return { service_account: serviceAccountEmail(SA_KEY), connected: Boolean(current), drive_name: name };
+    const root = await loadRoot();
+    return {
+      mode: root?.mode ?? null,
+      root_name: root ? await rootName(root) : null,
+      service_account: serviceAccountEmail(SA_KEY),
+      personal_available: OWNER_READY,
+    };
+  }
+
+  if (action === "connect_personal") {
+    const result = await connectPersonal();
+    await log(userId, "connect", "personal", result.root_name, null);
+    return { ok: true, ...result };
   }
 
   if (action === "connect") {
-    if (!isAdmin) throw new Refused("Это доступно только администратору.", 403);
     if (!SA_KEY) throw new Refused("На сервере не задан ключ сервисного аккаунта.", 503, "not_configured");
     const id = parseDriveLink(body.drive);
     if (!id) throw new Refused("Вставьте ссылку на общий диск: она начинается с https://drive.google.com/drive/folders/");
     let drive: { name?: string; capabilities?: Record<string, boolean> };
     try {
-      drive = await (await google(`${API}/drives/${encodeURIComponent(id)}?fields=name,capabilities`)).json();
+      drive = await (await google("shared", `${API}/drives/${encodeURIComponent(id)}?fields=name,capabilities`)).json();
     } catch (err) {
       if (err instanceof DriveError && [403, 404].includes(err.status)) {
         throw new Refused("Сервисный аккаунт не видит этот диск. Это должен быть общий диск, а аккаунт — его участник.", 400);
@@ -278,18 +357,16 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
     if (!can.canAddChildren || !can.canTrashChildren || !can.canRename) {
       throw new Refused("У сервисного аккаунта на этом диске мало прав. Дайте ему роль «Менеджер контента».", 400);
     }
-    await rpc("files_drive_set", { p_drive_id: id });
-    driveCache = null;
-    ancestors.clear();
+    await saveRoot({ mode: "shared", id });
     await log(userId, "connect", id, drive.name ?? "", null);
-    return { ok: true, drive_name: drive.name ?? "" };
+    return { ok: true, root_name: drive.name ?? "" };
   }
 
-  const drive = await sharedDriveId();
+  const root = await requireRoot();
 
   switch (action) {
     case "list": {
-      const folderId = driveId(body, "folder_id");
+      const folderId = idOf(body, "folder_id");
       const pageToken = typeof body.page_token === "string" && body.page_token.length <= 2_000 ? body.page_token : null;
 
       if (!folderId) {
@@ -301,9 +378,9 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
           }));
           return { trail: [], items, can_write: false, next_page_token: null };
         }
-        if (!pageToken) await ensureSectionFolders(access, drive);
+        if (!pageToken) await ensureSectionFolders(access, root);
         const sectionOf = new Map(access.sections.filter((s) => s.folder_id).map((s) => [s.folder_id as string, s.id]));
-        const page = await listChildren(drive, drive, pageToken);
+        const page = await listChildren(root, root.id, pageToken);
         return {
           trail: [],
           items: page.files.map((file) => item(file, sectionOf.get(file.id) ?? null)),
@@ -312,9 +389,9 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
         };
       }
 
-      const where = await locate(folderId, drive, access);
+      const where = await locate(folderId, root, access);
       if (where.meta.mimeType !== FOLDER_MIME || !allowed(access, where.sectionId, "read")) throw NOT_FOUND();
-      const page = await listChildren(folderId, drive, pageToken);
+      const page = await listChildren(root, folderId, pageToken);
       return {
         trail: where.trail,
         items: page.files.map((file) => item(file, where.sectionId)),
@@ -325,50 +402,37 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
 
     case "create_folder": {
       const name = nameOf(body);
-      const parentId = driveId(body, "parent_id");
+      const parentId = idOf(body, "parent_id");
       let sectionId: number | null = null;
       if (parentId) {
-        const where = await locate(parentId, drive, access);
+        const where = await locate(parentId, root, access);
         if (where.meta.mimeType !== FOLDER_MIME || !allowed(access, where.sectionId, "read")) throw NOT_FOUND();
         sectionId = where.sectionId;
       }
       if (!allowed(access, sectionId, "write")) throw NO_WRITE();
-      const folder = await createFolder(name, parentId ?? drive);
+      const folder = await createFolder(root.mode, name, parentId ?? root.id);
       await log(userId, "create_folder", folder.id, name, sectionId);
       return { item: item(folder, sectionId) };
     }
 
-    // Файл идёт из браузера прямо в Google. Здесь только открывается заявка на загрузку: её адрес сам служит
-    // пропуском ровно на один файл в одну папку, а ключ сервисного аккаунта из функции не выходит.
     case "upload_start": {
       const name = nameOf(body);
       const size = cleanSize(body.size);
       if (size === null) throw new Refused("Файл слишком большой: предел 5 ГБ.");
       const site = allowedOrigin(origin);
       if (!site) throw new Refused("Загрузка возможна только со страницы сайта.", 403);
-      const where = await locate(driveId(body, "parent_id", true), drive, access);
+      const where = await locate(idOf(body, "parent_id", true), root, access);
       if (where.meta.mimeType !== FOLDER_MIME || !allowed(access, where.sectionId, "read")) throw NOT_FOUND();
       if (!allowed(access, where.sectionId, "write")) throw NO_WRITE();
       const mime = cleanMime(body.mime_type);
-      const res = await google(`${UPLOAD}?${new URLSearchParams({ uploadType: "resumable", supportsAllDrives: "true", fields: "id,name" })}`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json; charset=UTF-8",
-          "X-Upload-Content-Type": mime,
-          "X-Upload-Content-Length": String(size),
-          Origin: site,
-        },
-        body: JSON.stringify({ name, parents: [where.meta.id] }),
-      });
-      const url = res.headers.get("Location") ?? "";
-      if (!url.startsWith("https://www.googleapis.com/upload/drive/")) throw new Error("no upload session");
+      const url = await uploadSession(root.mode, where.meta.id, name, mime, size, site);
       await log(userId, "upload", where.meta.id, name, where.sectionId);
       return { upload_url: url, mime };
     }
 
     case "rename":
     case "trash": {
-      const where = await locate(driveId(body, "file_id", true), drive, access);
+      const where = await locate(idOf(body, "file_id", true), root, access);
       if (!allowed(access, where.sectionId, "read")) throw NOT_FOUND();
       if (!allowed(access, where.sectionId, "write")) throw NO_WRITE();
       // Папка раздела — это сам раздел: её имя и место задаёт база, а не вкладка.
@@ -376,7 +440,7 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
         throw new Refused("Папку раздела нельзя переименовать или удалить.", 400);
       }
       const patch = action === "rename" ? { name: nameOf(body) } : { trashed: true };
-      await google(fileUrl(where.meta.id, { fields: "id" }), {
+      await google(root.mode, fileUrl(where.meta.id, { fields: "id" }), {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(patch),
@@ -395,8 +459,8 @@ async function handle(action: string, body: Record<string, unknown>, userId: str
 async function download(body: Record<string, unknown>, userId: string): Promise<Response> {
   const access = await rpc<Access>("files_access", { p_user_id: userId });
   if (access.role === null) throw new Refused("Диск доступен только участникам общей базы.", 403);
-  const drive = await sharedDriveId();
-  const where = await locate(driveId(body, "file_id", true), drive, access);
+  const root = await requireRoot();
+  const where = await locate(idOf(body, "file_id", true), root, access);
   if (where.meta.mimeType === FOLDER_MIME || !allowed(access, where.sectionId, "read")) throw NOT_FOUND();
 
   let url: string;
@@ -417,7 +481,7 @@ async function download(body: Record<string, unknown>, userId: string): Promise<
 
   let res: Response;
   try {
-    res = await google(url);
+    res = await google(root.mode, url);
   } catch (err) {
     if (err instanceof DriveError && err.status === 403 && isGoogleNative(where.meta.mimeType)) {
       throw new Refused("Документ слишком большой для выгрузки: откройте его в самом Google Drive.", 413);
@@ -438,21 +502,113 @@ async function download(body: Record<string, unknown>, userId: string): Promise<
   });
 }
 
-// Проверка связи с диском без участия человека: её вызывает планировщик базы со своим секретом.
+// ---------------------------------------------------------------------------
+// Служебные обращения: их делает база со своим секретом, человек в них не участвует
+// ---------------------------------------------------------------------------
+
 async function health(): Promise<unknown> {
-  const email = serviceAccountEmail(SA_KEY);
-  const id = SA_KEY ? await rpc<string | null>("drive_setting_get", { p_key: "shared_drive_id" }) : null;
-  if (!email || !id) return { key: Boolean(email), service_account: email, connected: false };
+  const base = { sa_key: Boolean(serviceAccountEmail(SA_KEY)), service_account: serviceAccountEmail(SA_KEY), owner_login: OWNER_READY };
+  const root = await loadRoot();
+  if (!root) return { ...base, mode: null };
   try {
-    const drive = await (await google(`${API}/drives/${encodeURIComponent(id)}?fields=name,capabilities`)).json();
-    const can = drive.capabilities ?? {};
+    if (root.mode === "shared") {
+      const drive = await (await google("shared", `${API}/drives/${encodeURIComponent(root.id)}?fields=name,capabilities`)).json();
+      const can = drive.capabilities ?? {};
+      return {
+        ...base, mode: root.mode, root_name: drive.name,
+        can_add: can.canAddChildren === true, can_rename: can.canRename === true, can_trash: can.canTrashChildren === true,
+      };
+    }
+    const folder = await folderAlive("personal", root.id);
+    const about = await (await google("personal", `${API}/about?fields=storageQuota`)).json();
+    const quota = about.storageQuota ?? {};
     return {
-      key: true, service_account: email, connected: true, drive_name: drive.name,
-      can_add: can.canAddChildren === true, can_rename: can.canRename === true, can_trash: can.canTrashChildren === true,
+      ...base, mode: root.mode, root_name: folder?.name ?? null, root_alive: folder !== null,
+      quota_gb: quota.limit ? Math.round(Number(quota.limit) / 1024 ** 3) : null,
+      used_gb: quota.usage ? Math.round(Number(quota.usage) / 1024 ** 2) / 1024 : null,
     };
   } catch (err) {
-    return { key: true, service_account: email, connected: true, error: (err as Error).message };
+    return { ...base, mode: root.mode, error: err instanceof GoogleAuthError ? "google access revoked or expired" : (err as Error).message };
   }
+}
+
+// Проходит весь путь на настоящем диске: папка, загрузка по заявке, чтение, переименование, корзина.
+// Всё делается во временной папке, которая в конце уходит в корзину.
+async function selftest(): Promise<unknown> {
+  const root = await requireRoot();
+  const steps: Record<string, unknown> = { mode: root.mode };
+  const folder = await createFolder(root.mode, `selftest ${new Date().toISOString()}`, root.id);
+  steps.create_folder = true;
+  try {
+    const text = "проверка загрузки SBRezat";
+    const bytes = new TextEncoder().encode(text);
+    const session = await uploadSession(root.mode, folder.id, "проверка.txt", "text/plain", bytes.length, SITE);
+    // Так же файл отправит браузер: без ключа, только по адресу заявки и со своим адресом сайта.
+    const put = await fetch(session, { method: "PUT", headers: { "Content-Type": "text/plain", Origin: SITE }, body: bytes });
+    steps.upload_status = put.status;
+    steps.upload_cors = put.headers.get("access-control-allow-origin");
+    const uploaded = await put.json().catch(() => ({})) as { id?: string };
+    const listed = await listChildren(root, folder.id, null);
+    steps.listed = listed.files.map((file) => file.name);
+    if (uploaded.id) {
+      const content = await (await google(root.mode, fileUrl(uploaded.id, { alt: "media" }))).text();
+      steps.download_matches = content === text;
+      await google(root.mode, fileUrl(uploaded.id, { fields: "id" }), {
+        method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "переименован.txt" }),
+      });
+      steps.rename = (await getMeta(root.mode, uploaded.id)).name;
+    }
+  } finally {
+    await google(root.mode, fileUrl(folder.id, { fields: "id" }), {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }),
+    }).then(() => { steps.trash = true; }).catch((err) => { steps.trash = (err as Error).message; });
+  }
+  return steps;
+}
+
+async function service(body: Record<string, unknown>): Promise<unknown> {
+  switch (body.action) {
+    case "connect_personal": {
+      const result = await connectPersonal();
+      await log(null, "connect", "personal", result.root_name, null);
+      return { ok: true, ...result };
+    }
+    case "selftest":
+      return await selftest();
+    default:
+      return await health();
+  }
+}
+
+function failure(err: unknown): Response {
+  if (err instanceof Refused) return reply({ error: err.message, code: err.code }, err.status);
+  if (err instanceof GoogleAuthError) {
+    console.error("google access lost");
+    return reply({ error: "Доступ к Google Drive истёк. Администратору нужно подтвердить его заново.", code: "google_auth" }, 503);
+  }
+  if (err instanceof DriveError) {
+    console.error("drive call failed:", err.message);
+    if (err.status === 404) return reply({ error: "Такого файла нет или у вас нет к нему доступа." }, 404);
+    if (err.status === 403 && /storageQuota/i.test(err.message)) return reply({ error: "На диске закончилось место." }, 507);
+    if (err.status === 403) return reply({ error: "Google не разрешил это действие." }, 502);
+    if (err.status === 429) return reply({ error: "Google временно ограничил запросы, попробуйте через минуту." }, 503);
+    return reply({ error: "Google Drive сейчас не отвечает. Попробуйте позже." }, 502);
+  }
+  console.error("files failed:", (err as Error).message);
+  return reply({ error: "Не получилось выполнить действие. Попробуйте позже." }, 500);
+}
+
+async function readBody(req: Request): Promise<Record<string, unknown>> {
+  const raw = await req.text();
+  if (raw.length > 10_000) throw new Refused("Запрос слишком большой.", 413);
+  let body: unknown;
+  try {
+    body = JSON.parse(raw || "{}");
+  } catch {
+    throw new Refused("Некорректный запрос.");
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) throw new Refused("Некорректный запрос.");
+  return body as Record<string, unknown>;
 }
 
 Deno.serve(async (req: Request) => {
@@ -464,7 +620,11 @@ Deno.serve(async (req: Request) => {
     if (!/^[0-9a-f]{64}$/.test(secret)) return reply({ error: "unauthorized" }, 401);
     const { data: ok, error } = await db.rpc("cards_check_secret", { p_secret: secret });
     if (error || !ok) return reply({ error: "unauthorized" }, 401);
-    return reply(await health());
+    try {
+      return reply(await service(await readBody(req)));
+    } catch (err) {
+      return failure(err);
+    }
   }
 
   const auth = req.headers.get("Authorization") ?? "";
@@ -476,29 +636,11 @@ Deno.serve(async (req: Request) => {
   if (rateLimited(userId)) return reply({ error: "Слишком много запросов, подождите минуту." }, 429);
 
   try {
-    const raw = await req.text();
-    if (raw.length > 10_000) return reply({ error: "Запрос слишком большой." }, 413);
-    let body: Record<string, unknown>;
-    try {
-      body = JSON.parse(raw);
-    } catch {
-      throw new Refused("Некорректный запрос.");
-    }
-    if (!body || typeof body !== "object" || Array.isArray(body) || typeof body.action !== "string") {
-      throw new Refused("Некорректный запрос.");
-    }
+    const body = await readBody(req);
+    if (typeof body.action !== "string") throw new Refused("Некорректный запрос.");
     if (body.action === "download") return await download(body, userId);
     return reply(await handle(body.action, body, userId, req.headers.get("Origin")));
   } catch (err) {
-    if (err instanceof Refused) return reply({ error: err.message, code: err.code }, err.status);
-    if (err instanceof DriveError) {
-      console.error("drive call failed:", err.message);
-      if (err.status === 404) return reply({ error: "Такого файла нет или у вас нет к нему доступа." }, 404);
-      if (err.status === 403) return reply({ error: "Google не разрешил это действие сервисному аккаунту." }, 502);
-      if (err.status === 429) return reply({ error: "Google временно ограничил запросы, попробуйте через минуту." }, 503);
-      return reply({ error: "Google Drive сейчас не отвечает. Попробуйте позже." }, 502);
-    }
-    console.error("files failed:", (err as Error).message);
-    return reply({ error: "Не получилось выполнить действие. Попробуйте позже." }, 500);
+    return failure(err);
   }
 });

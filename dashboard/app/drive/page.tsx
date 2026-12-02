@@ -10,26 +10,26 @@ import { FilesError, filesCall, openFile, uploadFile } from "@/lib/filesApi";
 import { formatDateTime } from "@/lib/format";
 import { useLoad } from "@/lib/useLoad";
 
-type Setup = { service_account: string | null; connected: boolean; drive_name: string | null };
+type Setup = { mode: "shared" | "personal" | null; root_name: string | null; service_account: string | null; personal_available: boolean };
 type Upload = { key: string; name: string; share: number; error?: string; done?: boolean };
 type Note = { text: string; error: boolean } | null;
 
 const NOT_CONNECTED = "not_configured";
 
-// Подключение общего диска: видит только администратор, пока диск не задан или когда он хочет его сменить.
+// Подключение хранилища: видит только администратор, пока оно не задано или когда он хочет его сменить.
 function Connect({ onDone }: { onDone: () => void }) {
   const setup = useLoad(() => filesCall<Setup>("setup"), []);
   const [link, setLink] = useState("");
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<Note>(null);
 
-  async function connect(event: FormEvent) {
-    event.preventDefault();
+  async function run(action: string, payload: Record<string, unknown>, confirmText?: string) {
+    if (confirmText && !window.confirm(confirmText)) return;
     setBusy(true);
     setNote(null);
     try {
-      const result = await filesCall<{ drive_name: string }>("connect", { drive: link.trim() });
-      setNote({ text: `Диск «${result.drive_name}» подключён.`, error: false });
+      const result = await filesCall<{ root_name: string }>(action, payload);
+      setNote({ text: `Подключено: «${result.root_name}».`, error: false });
       onDone();
     } catch (err) {
       setNote({ text: err instanceof Error ? err.message : "Подключить не получилось.", error: true });
@@ -40,28 +40,61 @@ function Connect({ onDone }: { onDone: () => void }) {
 
   if (setup.error) return <p className="error">{setup.error}</p>;
   if (!setup.data) return <p className="muted">Проверяю подключение…</p>;
-  if (!setup.data.service_account) {
-    return <p className="error">На сервере не задан ключ сервисного аккаунта Google. Без него диск подключить нельзя.</p>;
+  const { mode, root_name, service_account, personal_available } = setup.data;
+  // Смена хранилища не переносит файлы: прежние остаются в Google, но во вкладке их больше не будет.
+  const switching = mode !== null ? "Сменить хранилище? Файлы из прежнего останутся в Google, но во вкладке показываться перестанут." : undefined;
+
+  if (!personal_available && !service_account) {
+    return <p className="error">На сервере не задан ни один вход в Google. Без него диск подключить нельзя.</p>;
   }
 
   return (
-    <section className="sheet stack" style={{ maxWidth: 680 }}>
-      <strong>{setup.data.connected ? `Сейчас подключён диск «${setup.data.drive_name ?? "без имени"}»` : "Общий диск ещё не подключён"}</strong>
-      <ol className="atoms">
-        <li>В Google Drive создайте общий диск или откройте существующий.</li>
-        <li>
-          В его участники добавьте этот адрес с ролью «Менеджер контента»:
-          <code className="block" style={{ marginTop: 6 }}>{setup.data.service_account}</code>
-        </li>
-        <li>Откройте диск в браузере, скопируйте адрес страницы и вставьте сюда.</li>
-      </ol>
-      <form onSubmit={connect} className="line">
-        <input required value={link} onChange={(e) => setLink(e.target.value)} maxLength={300}
-          placeholder="https://drive.google.com/drive/folders/…" aria-label="Ссылка на общий диск" />
-        <button type="submit" className="primary" disabled={busy}>Подключить диск</button>
-      </form>
+    <div className="stack" style={{ maxWidth: 680 }}>
+      {mode && (
+        <p>
+          Сейчас файлы хранятся {mode === "personal" ? "в обычном Google Drive, в папке" : "на общем диске"}{" "}
+          <strong>«{root_name ?? "без имени"}»</strong>.
+        </p>
+      )}
+
+      {personal_available && mode !== "personal" && (
+        <section className="sheet stack">
+          <strong>Обычный Google Drive</strong>
+          <p style={{ margin: 0 }}>
+            Файлы лягут в папку «SBRezat — файлы» в том аккаунте Google, который уже подключён к системе для выгрузки записей.
+            Ничего настраивать в Google не нужно.
+          </p>
+          <p className="muted small" style={{ margin: 0 }}>
+            Вкладка видит только то, что создано через этот сайт. Файл, положенный в папку прямо в Google Drive,
+            здесь не появится. Место считается из квоты этого аккаунта.
+          </p>
+          <div>
+            <button type="button" className="primary" disabled={busy}
+              onClick={() => run("connect_personal", {}, switching)}>Хранить в обычном Google Drive</button>
+          </div>
+        </section>
+      )}
+
+      {service_account && (
+        <section className="sheet stack">
+          <strong>Общий диск Google Workspace</strong>
+          <ol className="atoms">
+            <li>В Google Drive создайте общий диск или откройте существующий.</li>
+            <li>
+              В его участники добавьте этот адрес с ролью «Менеджер контента»:
+              <code className="block" style={{ marginTop: 6 }}>{service_account}</code>
+            </li>
+            <li>Откройте диск в браузере, скопируйте адрес страницы и вставьте сюда.</li>
+          </ol>
+          <form className="line" onSubmit={(event: FormEvent) => { event.preventDefault(); run("connect", { drive: link.trim() }, switching); }}>
+            <input required value={link} onChange={(e) => setLink(e.target.value)} maxLength={300}
+              placeholder="https://drive.google.com/drive/folders/…" aria-label="Ссылка на общий диск" />
+            <button type="submit" disabled={busy}>Подключить общий диск</button>
+          </form>
+        </section>
+      )}
       <p className={note?.error ? "note error" : "note"} role="status">{note?.text}</p>
-    </section>
+    </div>
   );
 }
 
@@ -173,12 +206,12 @@ function Drive() {
         <h1>Google Drive</h1>
         {access.isAdmin ? (
           <>
-            <p className="lead">Вкладка показывает общий диск компании. Подключается он один раз, для всех сразу.</p>
+            <p className="lead">Вкладка показывает диск компании. Подключается он один раз, для всех сразу.</p>
             <Connect onDone={() => { setChanging(false); reload(); }} />
             {changing && <p><button type="button" className="quiet" onClick={() => setChanging(false)}>Вернуться к файлам</button></p>}
           </>
         ) : (
-          <p className="lead">Администратор ещё не подключил общий диск. Когда подключит, здесь появятся папки ваших разделов.</p>
+          <p className="lead">Администратор ещё не подключил диск. Когда подключит, здесь появятся папки ваших разделов.</p>
         )}
       </>
     );
@@ -202,8 +235,8 @@ function Drive() {
       {folder === "" && (
         <p className="lead">
           {access.isAdmin
-            ? "Общий диск компании. Папки с номерами — разделы базы: кто какой раздел видит, задаётся в «Пользователях»."
-            : "Папки разделов, которые вам открыты. Всё, что вы здесь создаёте, появляется на общем диске компании."}
+            ? "Диск компании. Папки с номерами — разделы базы: кто какой раздел видит, задаётся в «Пользователях»."
+            : "Папки разделов, которые вам открыты. Всё, что вы здесь создаёте, появляется на диске компании в Google."}
         </p>
       )}
 
@@ -289,7 +322,7 @@ function Drive() {
 
       {access.isAdmin && folder === "" && (
         <p className="muted small" style={{ marginTop: 20 }}>
-          <button type="button" className="quiet" onClick={() => setChanging(true)}>Подключить другой диск</button>
+          <button type="button" className="quiet" onClick={() => setChanging(true)}>Сменить хранилище</button>
         </p>
       )}
     </>
