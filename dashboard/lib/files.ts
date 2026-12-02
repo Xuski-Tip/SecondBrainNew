@@ -9,6 +9,8 @@ export type DriveItem = {
   modified: string | null;
   link: string | null;
   section_id: number | null;
+  // Попал ли текст файла в поиск; у папок и вне разделов отметки нет.
+  search?: { status: string; note: string | null } | null;
 };
 
 export type Listing = {
@@ -62,4 +64,13 @@ export function kindLabel(item: Pick<DriveItem, "kind" | "mime" | "name">): stri
   if (item.kind === "google") return "Файл Google";
   const ext = /\.([A-Za-z0-9]{1,8})$/.exec(item.name)?.[1];
   return ext ? ext.toUpperCase() : "Файл";
+}
+
+// Отметка в строке файла: находится ли его текст поиском.
+export function searchLabel(search: DriveItem["search"]): string {
+  if (!search) return "";
+  if (search.status === "indexed") return "в поиске";
+  if (search.status === "pending") return "ждёт разбора для поиска";
+  if (search.status === "failed") return "прочитать для поиска не удалось";
+  return search.note || "для поиска не читается";
 }

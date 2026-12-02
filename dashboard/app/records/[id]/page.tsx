@@ -6,6 +6,7 @@ import { useState } from "react";
 import { useAccess } from "@/lib/access";
 import { KIND_LABEL, formatDateTime, sourceColor, sourceLabel } from "@/lib/format";
 import { SECTIONS, sectionLabel } from "@/lib/sections";
+import { openFile } from "@/lib/filesApi";
 import { adminCall, supabase } from "@/lib/supabase";
 import { useLoad } from "@/lib/useLoad";
 
@@ -15,6 +16,7 @@ type Doc = {
   title: string;
   content: string;
   source: string;
+  source_ref: string | null;
   card_status: string;
   last_activity_at: string | null;
   updated_at: string;
@@ -45,13 +47,24 @@ export default function RecordPage() {
   const { data, error, loading } = useLoad(async () => {
     const result = await supabase
       .from("documents")
-      .select("id, title, content, source, card_status, last_activity_at, updated_at, section_id, metadata, projects(name), spaces(name), cards(summary, questions, keywords, model), atoms(kind, content)")
+      .select("id, title, content, source, source_ref, card_status, last_activity_at, updated_at, section_id, metadata, projects(name), spaces(name), cards(summary, questions, keywords, model), atoms(kind, content)")
       .eq("id", id)
       .maybeSingle();
     if (result.error) throw new Error("Не удалось загрузить запись. Обновите страницу.");
     if (!result.data) throw new Error("Такой записи нет или у вас нет к ней доступа.");
     return result.data as unknown as Doc;
   }, [id, version]);
+
+  // Запись из файла с диска: сам файл открывается так же, как во вкладке Google Drive.
+  async function openSource() {
+    if (!data?.source_ref) return;
+    setActionError("");
+    try {
+      await openFile(data.source_ref, data.title);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : "Открыть файл не получилось.");
+    }
+  }
 
   // Перенос в другой раздел меняет и то, кто запись видит, поэтому доступен только администратору.
   async function move(sectionId: number) {
@@ -130,6 +143,13 @@ export default function RecordPage() {
             );
           })}
         </div>
+      )}
+
+      {data.source === "gdrive" && data.source_ref && (
+        <p style={{ marginTop: 20 }}>
+          Это текст файла с диска, прочитанный для поиска.{" "}
+          <button type="button" className="quiet" onClick={openSource}>Открыть сам файл</button>
+        </p>
       )}
 
       <h2>Полный текст</h2>

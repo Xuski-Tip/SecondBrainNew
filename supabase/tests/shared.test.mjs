@@ -11,8 +11,8 @@ import { fileName, safeName, toMarkdown } from "../functions/_shared/markdown.ts
 import { MASK, chunkText, maskSecrets } from "../functions/_shared/text.ts";
 import { parseSectionId, parseSections } from "../functions/_shared/sections.ts";
 import {
-  allowed, allowedOrigin, attachment, cleanMime, cleanName, cleanSize, exportFormat, isDriveId, itemKind, parseDriveLink,
-  sectionFolderName,
+  allowed, allowedOrigin, attachment, cleanMime, cleanName, cleanSize, exportFormat, extractPlan, isDriveId, itemKind,
+  parseDriveLink, sectionFolderName, tidyText,
 } from "../functions/_shared/files.ts";
 import { serviceAccountEmail } from "../functions/_shared/google.ts";
 
@@ -349,5 +349,50 @@ describe("вкладка Google Drive: входные данные", () => {
   it("адрес сервисного аккаунта читает из ключа, а испорченный ключ не роняет функцию", () => {
     assert.equal(serviceAccountEmail(JSON.stringify({ client_email: "bot@project.iam.gserviceaccount.com" })), "bot@project.iam.gserviceaccount.com");
     for (const bad of ["", "не json", "{}", JSON.stringify({ client_email: 5 })]) assert.equal(serviceAccountEmail(bad), null);
+  });
+});
+
+describe("разбор файлов для поиска", () => {
+  const MB = 1024 * 1024;
+  const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+
+  it("документы Google читает напрямую", () => {
+    assert.deepEqual(extractPlan("application/vnd.google-apps.document", "План", null), { kind: "export", as: "text/plain" });
+    assert.deepEqual(extractPlan("application/vnd.google-apps.spreadsheet", "Смета", null), { kind: "export", as: "text/csv" });
+    assert.equal(extractPlan("application/vnd.google-apps.form", "Опрос", null).kind, "skip");
+  });
+
+  it("Word, Excel и PowerPoint отдаёт на преобразование в формат Google", () => {
+    assert.deepEqual(extractPlan(docx, "Договор.docx", MB),
+      { kind: "convert", to: "application/vnd.google-apps.document", as: "text/plain", ocr: false });
+    assert.equal(extractPlan("application/octet-stream", "Смета.XLSX", MB).to, "application/vnd.google-apps.spreadsheet");
+    assert.equal(extractPlan("application/vnd.ms-powerpoint", "Питч.ppt", MB).to, "application/vnd.google-apps.presentation");
+  });
+
+  it("PDF и картинки читает с распознаванием текста", () => {
+    assert.equal(extractPlan("application/pdf", "Скан.pdf", MB).ocr, true);
+    assert.equal(extractPlan("image/jpeg", "Фото договора.jpg", MB).ocr, true);
+  });
+
+  it("текстовые файлы читает как есть", () => {
+    for (const [mime, name] of [["text/plain", "заметки.txt"], ["application/octet-stream", "README.md"], ["application/json", "x"]]) {
+      assert.deepEqual(extractPlan(mime, name, 1000), { kind: "media" }, name);
+    }
+  });
+
+  it("слишком большие и непонятные файлы пропускает с объяснением", () => {
+    assert.match(extractPlan("application/pdf", "Каталог.pdf", 31 * MB).reason, /больше 30 МБ/);
+    assert.match(extractPlan(docx, "Том.docx", 51 * MB).reason, /больше 50 МБ/);
+    assert.match(extractPlan("text/plain", "лог.txt", 6 * MB).reason, /больше 5 МБ/);
+    for (const [mime, name] of [["video/mp4", "ролик.mp4"], ["application/zip", "архив.zip"], ["application/octet-stream", "макет.fig"]]) {
+      assert.equal(extractPlan(mime, name, MB).kind, "skip", name);
+    }
+  });
+
+  it("чистит текст после выгрузки из Google", () => {
+    const raw = "\ufeffДоговор поставки\r\n\r\n________________\r\n\r\n\r\n\r\nПункт 1   \r\nПункт 2\n";
+    assert.equal(tidyText(raw), "Договор поставки\n\nПункт 1\nПункт 2");
+    assert.equal(tidyText("   \n\n  "), "");
+    assert.equal(tidyText("а".repeat(50), 10).length, 10);
   });
 });
