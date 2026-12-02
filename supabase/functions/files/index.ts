@@ -641,6 +641,44 @@ async function extractSelftest(body: Record<string, unknown>): Promise<unknown> 
   return { samples: out };
 }
 
+// Сквозная проверка разборщика: файл кладётся во «Входящие», разбирается, находится поиском,
+// уходит в корзину и после следующего прохода пропадает из поиска. После проверки в базе ничего не остаётся.
+async function indexSelftest(): Promise<unknown> {
+  const root = await requireRoot();
+  const sections = await rpc<{ id: number; folder_id: string }[]>("files_sections");
+  const inbox = sections.find((section) => section.id === 10);
+  if (!inbox) return { error: "section folders are not created yet" };
+  // Слово, которого нет больше нигде: по нему видно, что нашёлся именно этот файл.
+  const word = `zqcheck${Date.now()}`;
+  const bytes = new TextEncoder().encode(`Самопроверка разборщика ${word}. Файл создан системой и сразу удаляется.`);
+  const session = await uploadSession(root.mode, inbox.folder_id, `самопроверка ${word}.txt`, "text/plain", bytes.length, SITE);
+  const file = await (await fetch(session, { method: "PUT", headers: { "Content-Type": "text/plain" }, body: bytes })).json() as { id: string };
+  const out: Record<string, unknown> = {};
+  const docs = async () => (await db.from("documents").select("id, section_id, title").eq("source", "gdrive").eq("source_ref", file.id)).data ?? [];
+  const search = async () => {
+    const { data: admin } = await db.from("space_members").select("user_id")
+      .eq("space_id", "00000000-0000-0000-0000-000000000001").eq("role", "admin").limit(1).single();
+    const hits = await rpc<{ title: string }[]>("agent_search", {
+      p_user_id: admin?.user_id, p_query: word, p_embedding: null, p_space_id: null, p_limit: 5, p_project: null,
+    });
+    return hits.map((hit) => hit.title);
+  };
+  try {
+    out.first_pass = await runIndex(indexContext(root, 60_000), 8);
+    out.status = await rpc("files_index_status", { p_file_ids: [file.id] });
+    out.document = await docs();
+    out.search_hits = await search();
+  } finally {
+    await google(root.mode, fileUrl(file.id, { fields: "id" }), {
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ trashed: true }),
+    }).catch((err) => { out.trash_error = (err as Error).message; });
+  }
+  out.second_pass = await runIndex(indexContext(root, 30_000), 8);
+  out.documents_left = (await docs()).length;
+  out.search_hits_after = await search();
+  return out;
+}
+
 async function service(body: Record<string, unknown>): Promise<unknown> {
   switch (body.action) {
     case "index": {
@@ -651,6 +689,8 @@ async function service(body: Record<string, unknown>): Promise<unknown> {
     }
     case "extract_selftest":
       return await extractSelftest(body);
+    case "index_selftest":
+      return await indexSelftest();
     case "connect_personal": {
       const result = await connectPersonal();
       await log(null, "connect", "personal", result.root_name, null);
