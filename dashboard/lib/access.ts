@@ -4,7 +4,7 @@ import { createContext, useContext } from "react";
 
 // Вкладки, которые администратор может скрыть у пользователя.
 export const TABS = [
-  { key: "overview", href: "/", label: "Обзор" },
+  { key: "overview", href: "/overview", label: "Обзор" },
   { key: "graph", href: "/graph", label: "Граф" },
   { key: "projects", href: "/projects", label: "Проекты" },
   { key: "records", href: "/records", label: "Записи" },
@@ -45,8 +45,9 @@ export function firstOpen(access: Pick<Access, "isAdmin" | "hidden">): string | 
   return tab?.href ?? (access.isAdmin ? "/settings" : null);
 }
 
+// Главная страница с полем поиска в список скрываемых не входит: она открыта всегда,
+// а само поле на ней скрывается вместе с записями.
 export function tabOf(pathname: string): string | null {
-  if (pathname === "/") return "overview";
-  const tab = TABS.find((item) => item.href !== "/" && pathname.startsWith(item.href));
+  const tab = TABS.find((item) => pathname === item.href || pathname.startsWith(`${item.href}/`));
   return tab?.key ?? null;
 }

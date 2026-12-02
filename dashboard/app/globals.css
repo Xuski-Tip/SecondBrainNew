@@ -108,7 +108,7 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 .home { max-width: 860px; margin: 0 auto; }
 .home-brand {
   display: flex; align-items: center; justify-content: center; gap: 14px;
-  font-size: 2.5rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.025em; margin: 7vh 0 28px;
+  font-size: 2.5rem; line-height: 1.1; font-weight: 600; letter-spacing: -0.025em; margin: 18vh 0 28px;
 }
 .home .ask { margin-bottom: 12px; }
 .home-hint { text-align: center; max-width: none; margin-bottom: 0; }
