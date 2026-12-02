@@ -58,3 +58,27 @@ export async function serviceAccountToken(keyJson: string, scope: string): Promi
   cache.set(scope, { token: body.access_token, until: Date.now() + 55 * 60_000 });
   return body.access_token;
 }
+
+// Google отозвал или просрочил доступ владельца диска: его нужно подтвердить заново, повтор запроса не поможет.
+export class GoogleAuthError extends Error {}
+
+// Вход от имени владельца обычного Google Drive: постоянный ключ обновления меняется на токен доступа.
+export async function ownerToken(clientId: string, clientSecret: string, refreshToken: string): Promise<string> {
+  const cached = cache.get("owner");
+  if (cached && cached.until > Date.now()) return cached.token;
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "refresh_token", client_id: clientId, client_secret: clientSecret, refresh_token: refreshToken,
+    }),
+    signal: AbortSignal.timeout(30_000),
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || typeof body.access_token !== "string") {
+    if (body.error === "invalid_grant") throw new GoogleAuthError("google access revoked or expired");
+    throw new Error(`google token HTTP ${res.status}: ${String(body.error ?? "")}`.trim());
+  }
+  cache.set("owner", { token: body.access_token, until: Date.now() + 50 * 60_000 });
+  return body.access_token;
+}
