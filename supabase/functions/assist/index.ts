@@ -26,6 +26,11 @@ const API_KEY = env("ASSIST_API_KEY") || env("LLM_API_KEY");
 const BASE_URL = (env("ASSIST_BASE_URL") || env("LLM_BASE_URL")).replace(/\/+$/, "");
 const MODEL = env("ASSIST_MODEL") || env("LLM_MODEL");
 const READY = Boolean(API_KEY && MODEL) && /^https:\/\//.test(BASE_URL);
+// Сколько модели думать перед ответом. Здесь ответ собирается из готовых материалов, долгое раздумье только
+// задерживает первые слова. «off» отключает параметр совсем.
+const EFFORT = env("ASSIST_EFFORT") || "low";
+// Модель параметр не приняла: в этом запуске функции больше его не шлём.
+let effortRejected = false;
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const RATE_LIMIT_PER_MIN = 12;
@@ -95,19 +100,38 @@ async function retrieve(userId: string, question: string, history: Turn[]): Prom
   return { sources: buildSources(found, sections), context: buildContext(found, chunks) };
 }
 
-async function callModel(messages: { role: string; content: string }[], stream: boolean): Promise<Response> {
-  return await fetch(`${BASE_URL}/chat/completions`, {
+async function callModel(messages: { role: string; content: string }[], stream: boolean, tryEffort: string | null = null): Promise<Response> {
+  // tryEffort — пробное значение из служебной проверки; обычные вопросы идут с настроенным.
+  if (tryEffort !== null) {
+    return await fetch(`${BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
+      body: JSON.stringify({ model: MODEL, messages, ...(stream ? { stream: true } : {}), ...(tryEffort ? { reasoning_effort: tryEffort } : {}) }),
+      signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+    });
+  }
+  const request = (effort: boolean) => fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
     // Без temperature и прочих необязательных полей: часть моделей их отклоняет.
-    body: JSON.stringify({ model: MODEL, messages, ...(stream ? { stream: true } : {}) }),
+    body: JSON.stringify({ model: MODEL, messages, ...(stream ? { stream: true } : {}), ...(effort ? { reasoning_effort: EFFORT } : {}) }),
     signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
   });
+  const withEffort = EFFORT !== "off" && !effortRejected;
+  const res = await request(withEffort);
+  if (withEffort && res.status === 400) {
+    // Непонятно, что именно не понравилось модели; пробуем тот же запрос без необязательного параметра.
+    await res.body?.cancel();
+    const plain = await request(false);
+    if (plain.ok) effortRejected = true;
+    return plain;
+  }
+  return res;
 }
 
 // Ответ модели по кусочкам. Если поток модель не поддерживает, ответ запрашивается целиком и отдаётся одним куском.
-async function* answer(messages: { role: string; content: string }[]): AsyncGenerator<string> {
-  let res = await callModel(messages, true);
+async function* answer(messages: { role: string; content: string }[], tryEffort: string | null = null): AsyncGenerator<string> {
+  let res = await callModel(messages, true, tryEffort);
   if (!res.ok && [400, 404, 422].includes(res.status)) {
     await res.body?.cancel();
     res = await callModel(messages, false);
@@ -207,7 +231,7 @@ async function selftest(body: Record<string, unknown>): Promise<unknown> {
   const started = Date.now();
   const found = await retrieve(admin.user_id as string, question, []);
   const out: Record<string, unknown> = {
-    model: MODEL, ready: READY, sources: found.sources.map((source) => `${source.n}. ${source.title}`), context_chars: found.context.length,
+    model: MODEL, ready: READY, effort: EFFORT, effort_rejected: effortRejected, sources: found.sources.map((source) => `${source.n}. ${source.title}`), context_chars: found.context.length,
     retrieve_ms: Date.now() - started,
   };
   if (found.sources.length === 0) return { ...out, answer: NO_DATA };
@@ -215,7 +239,9 @@ async function selftest(body: Record<string, unknown>): Promise<unknown> {
   let pieces = 0;
   let firstMs: number | null = null;
   try {
-    for await (const delta of answer(buildMessages(question, [], found.context))) {
+    const tryEffort = typeof body.effort === "string" && /^[a-z]{0,12}$/.test(body.effort) ? body.effort : null;
+    out.tried_effort = tryEffort;
+    for await (const delta of answer(buildMessages(question, [], found.context), tryEffort)) {
       firstMs ??= Date.now() - started;
       pieces += 1;
       text += delta;

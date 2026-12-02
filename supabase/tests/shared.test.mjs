@@ -449,6 +449,9 @@ describe("ассистент: что уходит модели", () => {
     assert.deepEqual(citedSources("Поставка до 15 января [1].", sources).map((s) => s.n), [1]);
     assert.deepEqual(citedSources("Ответ без ссылок.", sources).map((s) => s.n), [1, 2]);
     assert.deepEqual(citedSources("Ссылка на несуществующий [7].", sources).map((s) => s.n), [1, 2]);
+    // Под ответом «данных нет» материалов не показываем.
+    assert.deepEqual(citedSources("В базе нет данных об этом.", sources), []);
+    assert.deepEqual(citedSources("В базе нет данных об этом, но близкое есть в договоре [1].", sources).map((s) => s.n), [1]);
   });
 
   it("собирает ответ модели из потока и не теряет оборванную строку", () => {

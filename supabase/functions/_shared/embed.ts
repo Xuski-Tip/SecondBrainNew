@@ -18,8 +18,12 @@ const MAX_INPUT_CHARS = 6_000;
 
 export const embeddingsReady = Boolean(KEY) && /^https:\/\//.test(BASE);
 
+// Сервис отказал так, что повтор не поможет (нет такого адреса, модели или права): четверть часа его не трогаем,
+// чтобы каждый поиск не ждал заведомо бесполезного ответа.
+let offUntil = 0;
+
 export async function embed(texts: string[]): Promise<(number[] | null)[]> {
-  if (!embeddingsReady || texts.length === 0) return texts.map(() => null);
+  if (!embeddingsReady || texts.length === 0 || Date.now() < offUntil) return texts.map(() => null);
   const out: (number[] | null)[] = [];
   try {
     for (let i = 0; i < texts.length; i += BATCH) {
@@ -29,7 +33,11 @@ export async function embed(texts: string[]): Promise<(number[] | null)[]> {
         body: JSON.stringify({ model: EMBEDDING_MODEL, input: texts.slice(i, i + BATCH).map((text) => text.slice(0, MAX_INPUT_CHARS)) }),
         signal: AbortSignal.timeout(60_000),
       });
-      if (!res.ok) throw new Error(`embeddings HTTP ${res.status}`);
+      if (!res.ok) {
+        await res.body?.cancel();
+        if ([400, 401, 403, 404].includes(res.status)) offUntil = Date.now() + 15 * 60_000;
+        throw new Error(`embeddings HTTP ${res.status}`);
+      }
       const body = await res.json();
       for (const item of body.data) {
         if (!Array.isArray(item.embedding) || item.embedding.length !== DIMENSIONS) throw new Error("embeddings of unexpected size");

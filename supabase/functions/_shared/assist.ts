@@ -96,8 +96,10 @@ export function parseStream(buffer: string): { deltas: string[]; rest: string; d
 
 // Оставляет в списке источников только те, на которые ответ действительно сослался.
 // Если ссылок в ответе нет вовсе, список остаётся целиком: человеку всё равно видно, что было найдено.
+// Исключение — ответ «данных нет»: показывать под ним материалы значило бы намекать, что ответ в них есть.
 export function citedSources(answer: string, sources: Source[]): Source[] {
   const cited = new Set([...answer.matchAll(/\[(\d{1,2})\]/g)].map((match) => Number(match[1])));
   const used = sources.filter((source) => cited.has(source.n));
-  return used.length > 0 ? used : sources;
+  if (used.length > 0) return used;
+  return answer.includes(NO_DATA.replace(/\.$/, "")) ? [] : sources;
 }
