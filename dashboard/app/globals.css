@@ -131,6 +131,33 @@ a { color: var(--accent); text-decoration-thickness: 1px; text-underline-offset:
 .ask.compact { border-radius: 12px; padding: 11px 56px 11px 16px; margin-bottom: 20px; max-width: 760px; }
 .ask.compact .send { right: 8px; bottom: 7px; width: 32px; height: 32px; }
 
+/* --- Диалог с ассистентом --- */
+.chat { max-width: 780px; margin: 0 auto; }
+.chat-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 20px; }
+.chat-head button.quiet.danger { color: var(--danger); }
+.chat-log { display: flex; flex-direction: column; gap: 20px; }
+.msg.user {
+  align-self: flex-end; max-width: 85%; padding: 10px 16px; border-radius: 16px 16px 4px 16px;
+  background: var(--surface); border: 1px solid var(--rule); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.msg.bot { overflow-wrap: anywhere; }
+.msg.bot p { max-width: none; }
+.msg.bot .atoms { margin-bottom: 0.75rem; }
+.msg.bot .atoms li { max-width: none; }
+/* Номер материала: в тексте ответа и в списке источников выглядит одинаково. */
+.cite {
+  display: inline-block; min-width: 1.5em; margin: 0 2px; padding: 0 5px; border-radius: 999px;
+  background: var(--raised); color: var(--ink); font-size: 0.75rem; line-height: 1.5; text-align: center;
+  text-decoration: none; vertical-align: 0.1em;
+}
+a.cite:hover { background: var(--accent); color: var(--accent-ink); }
+.sources { list-style: none; margin: 14px 0 0; padding: 12px 0 0; border-top: 1px solid var(--rule); display: grid; gap: 6px; font-size: 0.875rem; }
+.sources li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.sources a { text-decoration: none; }
+.sources a:hover { text-decoration: underline; }
+.chat-foot { position: sticky; bottom: 0; padding: 16px 0 20px; background: linear-gradient(to bottom, transparent, var(--paper) 30%); }
+.chat-foot .ask.compact { margin: 0; max-width: none; }
+
 /* --- Элементы форм --- */
 .stack { display: flex; flex-direction: column; gap: 12px; }
 .line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
