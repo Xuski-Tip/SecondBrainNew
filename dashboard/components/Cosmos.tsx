@@ -24,7 +24,7 @@ export default function Cosmos({ data }: { data: GraphData }) {
   const cosmos = useMemo(() => buildCosmos(data), [data]);
   const [selected, setSelected] = useState<string | null>(null);
   // Камера живёт вне состояния React: она меняется на каждом кадре.
-  const camera = useRef<Camera>(overview(cosmos.extent));
+  const camera = useRef<Camera>(overview(cosmos));
   const goal = useRef<{ target: Vec; distance: number } | null>(null);
   const hover = useRef<string | null>(null);
   const redraw = useRef<() => void>(() => undefined);
@@ -50,7 +50,7 @@ export default function Cosmos({ data }: { data: GraphData }) {
   }, [selected, cosmos, planetOf, starOf]);
 
   useEffect(() => {
-    camera.current = overview(cosmos.extent);
+    camera.current = overview(cosmos);
     goal.current = null;
   }, [cosmos]);
 
@@ -419,7 +419,7 @@ export default function Cosmos({ data }: { data: GraphData }) {
 
   function showAll() {
     setSelected(null);
-    const view = overview(cosmos.extent);
+    const view = overview(cosmos);
     goal.current = { target: view.target, distance: view.distance };
     redraw.current();
   }
