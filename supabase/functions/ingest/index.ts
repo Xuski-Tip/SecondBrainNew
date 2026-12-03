@@ -7,6 +7,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { SYNC_DISABLED } from "../_shared/access.ts";
+import { realProject } from "../_shared/project.ts";
 import { chunkText, maskSecrets } from "../_shared/text.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -148,8 +149,8 @@ Deno.serve(async (req: Request) => {
     const externalId = text(body, "external_id", 200, true)!;
     const title = maskSecrets(text(body, "title", 500, true)!);
     const content = maskSecrets(text(body, "content", MAX_CONTENT_CHARS, true)!);
-    const projectKey = text(body, "project_key", 300, false)?.trim().toLowerCase() || null;
-    const projectName = text(body, "project_name", 200, false)?.trim() || projectKey;
+    // Папка без репозитория проектом не считается: такая сессия сохраняется без проекта.
+    const project = realProject(text(body, "project_key", 300, false), text(body, "project_name", 200, false));
     const metadata: Record<string, string> = {};
     for (const key of ["machine", "branch"]) {
       const value = text(body, key, 200, false);
@@ -164,8 +165,8 @@ Deno.serve(async (req: Request) => {
       p_title: title.text,
       p_content: content.text,
       p_chunks: pieces.map((piece) => ({ content: piece })),
-      p_project_key: projectKey,
-      p_project_name: projectName,
+      p_project_key: project?.key ?? null,
+      p_project_name: project?.name ?? null,
       p_started_at: date(body, "started_at"),
       p_last_activity_at: date(body, "last_activity_at"),
       p_metadata: metadata,

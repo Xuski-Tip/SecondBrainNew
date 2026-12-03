@@ -15,6 +15,7 @@ import {
   parseDriveLink, sectionFolderName, tidyText,
 } from "../functions/_shared/files.ts";
 import { serviceAccountEmail } from "../functions/_shared/google.ts";
+import { realProject } from "../functions/_shared/project.ts";
 import {
   buildContext, buildMessages, buildSources, citedSources, NO_DATA, parseStream, searchQuery, SYSTEM_PROMPT,
 } from "../functions/_shared/assist.ts";
@@ -461,5 +462,24 @@ describe("ассистент: что уходит модели", () => {
     assert.deepEqual(second.deltas, ["вет"]);
     assert.equal(second.done, true);
     assert.deepEqual(parseStream(": keep-alive\n\ndata: мусор\n\n").deltas, []);
+  });
+});
+
+describe("что считается проектом", () => {
+  it("репозиторий — проект, ключ приводится к одному виду", () => {
+    assert.deepEqual(realProject("GitHub.com/Acme/Shop ", "Shop"), { key: "github.com/acme/shop", name: "Shop" });
+    assert.deepEqual(realProject("gitlab.com/acme/site", null), { key: "gitlab.com/acme/site", name: "gitlab.com/acme/site" });
+  });
+
+  it("папка без репозитория, чат без папки и пустой ключ — не проект", () => {
+    for (const key of ["local/lenovo", "local/claude", "local/scratch-2026-11-30-f46010", "LOCAL/Папка", "local/без-проекта", "", "  ", null]) {
+      assert.equal(realProject(key, "Что-то"), null, String(key));
+    }
+  });
+
+  it("уже лежащие записи приводятся к тому же правилу миграцией", () => {
+    const sql = fs.readFileSync(new URL("../migrations/0020_real_projects.sql", import.meta.url), "utf8");
+    assert.match(sql, /set project_id = null[\s\S]*like 'local\/%'/);
+    assert.match(sql, /delete from public\.projects p where p\.key like 'local\/%'/);
   });
 });
