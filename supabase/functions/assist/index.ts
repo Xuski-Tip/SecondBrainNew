@@ -13,6 +13,7 @@ import {
   searchQuery, type Source, type Turn,
 } from "../_shared/assist.ts";
 import { embed } from "../_shared/embed.ts";
+import { fetchRetry } from "../_shared/llm.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
 const SERVICE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
@@ -27,8 +28,10 @@ const BASE_URL = (env("ASSIST_BASE_URL") || env("LLM_BASE_URL")).replace(/\/+$/,
 const MODEL = env("ASSIST_MODEL") || env("LLM_MODEL");
 const READY = Boolean(API_KEY && MODEL) && /^https:\/\//.test(BASE_URL);
 // Сколько модели думать перед ответом. Здесь ответ собирается из готовых материалов, долгое раздумье только
-// задерживает первые слова. На нынешней модели замер 2026-12-02 дал до первых слов: none — 17 с, без параметра — 34 с,
-// low — 31–42 с, minimal — 53 с; качество ответа одинаковое. «off» отключает параметр совсем.
+// задерживает первые слова. «off» отключает параметр совсем.
+// Замер 2026-12-03, по одному запросу за раз: нынешняя модель с none даёт первые слова за 3 с, весь ответ за 5 с.
+// Замеры 2026-12-02 (17–53 с) шли по несколько запросов разом и мерили очередь у поставщика, а не модель:
+// у его ключа есть предел одновременных запросов.
 const EFFORT = env("ASSIST_EFFORT") || "none";
 // Модель параметр не приняла: в этом запуске функции больше его не шлём.
 let effortRejected = false;
@@ -101,23 +104,29 @@ async function retrieve(userId: string, question: string, history: Turn[]): Prom
   return { sources: buildSources(found, sections), context: buildContext(found, chunks) };
 }
 
-async function callModel(messages: { role: string; content: string }[], stream: boolean, tryEffort: string | null = null): Promise<Response> {
-  // tryEffort — пробное значение из служебной проверки; обычные вопросы идут с настроенным.
-  if (tryEffort !== null) {
+// Пробные значения из служебной проверки: другая модель и другая глубина раздумий. Обычные вопросы идут с настроенными.
+type Trial = { model?: string; effort?: string };
+
+async function callModel(messages: { role: string; content: string }[], stream: boolean, trial: Trial | null = null): Promise<Response> {
+  if (trial !== null) {
     return await fetch(`${BASE_URL}/chat/completions`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
-      body: JSON.stringify({ model: MODEL, messages, ...(stream ? { stream: true } : {}), ...(tryEffort ? { reasoning_effort: tryEffort } : {}) }),
+      body: JSON.stringify({
+        model: trial.model || MODEL, messages, ...(stream ? { stream: true } : {}),
+        ...(trial.effort ? { reasoning_effort: trial.effort } : {}),
+      }),
       signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
     });
   }
-  const request = (effort: boolean) => fetch(`${BASE_URL}/chat/completions`, {
+  // Занятый ключ или перегруженная модель обычно освобождаются за секунды: повтор незаметнее отказа.
+  const request = (effort: boolean) => fetchRetry(`${BASE_URL}/chat/completions`, () => ({
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
     // Без temperature и прочих необязательных полей: часть моделей их отклоняет.
     body: JSON.stringify({ model: MODEL, messages, ...(stream ? { stream: true } : {}), ...(effort ? { reasoning_effort: EFFORT } : {}) }),
     signal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
-  });
+  }));
   const withEffort = EFFORT !== "off" && !effortRejected;
   const res = await request(withEffort);
   if (withEffort && res.status === 400) {
@@ -131,8 +140,8 @@ async function callModel(messages: { role: string; content: string }[], stream: 
 }
 
 // Ответ модели по кусочкам. Если поток модель не поддерживает, ответ запрашивается целиком и отдаётся одним куском.
-async function* answer(messages: { role: string; content: string }[], tryEffort: string | null = null): AsyncGenerator<string> {
-  let res = await callModel(messages, true, tryEffort);
+async function* answer(messages: { role: string; content: string }[], trial: Trial | null = null): AsyncGenerator<string> {
+  let res = await callModel(messages, true, trial);
   if (!res.ok && [400, 404, 422].includes(res.status)) {
     await res.body?.cancel();
     res = await callModel(messages, false);
@@ -224,7 +233,85 @@ function converse(userId: string, chatId: string, question: string, history: Tur
 }
 
 // Проверка без участия человека: вопрос задаётся от имени одного из администраторов, в диалоги ничего не пишется.
+// Проба сервиса эмбеддингов у поставщика: отвечает ли модель, сколько чисел возвращает и принимает ли пачку текстов.
+async function embedProbe(body: Record<string, unknown>): Promise<unknown> {
+  const model = typeof body.model === "string" && /^[\w./-]{1,80}$/.test(body.model) ? body.model : "";
+  const texts = ["Договор поставки оборудования до 15 января", "Shartnoma bo'yicha to'lov 30 kun ichida", "Контракт на отгрузку техники"];
+  const call = async (input: string | string[]) => {
+    const started = Date.now();
+    const res = await fetch(`${BASE_URL}/embeddings`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${API_KEY}` },
+      body: JSON.stringify({ model, input }),
+      signal: AbortSignal.timeout(60_000),
+    });
+    const raw = await res.text();
+    let vectors: number[][] = [];
+    try {
+      vectors = (JSON.parse(raw).data ?? []).map((item: { embedding: number[] }) => item.embedding);
+    } catch {
+      // не JSON
+    }
+    return { status: res.status, ms: Date.now() - started, vectors, error: res.ok ? null : raw.replace(/\s+/g, " ").slice(0, 200) };
+  };
+  const cosine = (a: number[], b: number[]) => {
+    let dot = 0, na = 0, nb = 0;
+    for (let i = 0; i < a.length; i += 1) {
+      dot += a[i] * b[i];
+      na += a[i] * a[i];
+      nb += b[i] * b[i];
+    }
+    return Math.round((dot / Math.sqrt(na * nb)) * 1000) / 1000;
+  };
+  const single = await call(texts[0]);
+  const batch = await call(texts);
+  const v = batch.vectors;
+  return {
+    model,
+    single: { status: single.status, ms: single.ms, dims: single.vectors[0]?.length ?? null, error: single.error },
+    batch: { status: batch.status, ms: batch.ms, count: v.length, dims: v[0]?.length ?? null, error: batch.error },
+    // Близкие по смыслу русские фразы должны быть ближе друг к другу, чем к узбекской про оплату.
+    similar_ru_ru: v.length === 3 ? cosine(v[0], v[2]) : null,
+    different_ru_uz: v.length === 3 ? cosine(v[0], v[1]) : null,
+  };
+}
+
+// Замер нескольких моделей по очереди на одном вопросе. По очереди, а не разом: у ключа поставщика есть предел
+// одновременных запросов, и параллельный замер меряет очередь, а не модель.
+async function bench(body: Record<string, unknown>): Promise<unknown> {
+  const models = (Array.isArray(body.models) ? body.models : []).filter((m): m is string => typeof m === "string" && /^[\w./-]{1,80}$/.test(m)).slice(0, 8);
+  const question = typeof body.question === "string" ? body.question.slice(0, MAX_QUESTION_CHARS) : "Что сейчас лежит в базе?";
+  const { data: admin } = await db.from("space_members").select("user_id")
+    .eq("space_id", "00000000-0000-0000-0000-000000000001").eq("role", "admin").limit(1).single();
+  if (!admin) return { error: "no admin" };
+  const found = await retrieve(admin.user_id as string, question, []);
+  const messages = buildMessages(question, [], found.context);
+  const deadline = Date.now() + 120_000;
+  const results: Record<string, unknown>[] = [];
+  for (const model of models) {
+    if (Date.now() > deadline) {
+      results.push({ model, skipped: "no time left" });
+      continue;
+    }
+    const started = Date.now();
+    let text = "";
+    let firstMs: number | null = null;
+    try {
+      for await (const delta of answer(messages, { model, effort: typeof body.effort === "string" ? body.effort : undefined })) {
+        firstMs ??= Date.now() - started;
+        text += delta;
+      }
+      results.push({ model, first_ms: firstMs, total_ms: Date.now() - started, chars: text.length, cited: citedSources(text, found.sources).map((s) => s.n), answer: text.slice(0, 260) });
+    } catch (err) {
+      results.push({ model, ms: Date.now() - started, error: (err as Error).message });
+    }
+  }
+  return { context_chars: found.context.length, results };
+}
+
 async function selftest(body: Record<string, unknown>): Promise<unknown> {
+  if (body.action === "embed_probe") return await embedProbe(body);
+  if (body.action === "bench") return await bench(body);
   const question = typeof body.question === "string" ? body.question.slice(0, MAX_QUESTION_CHARS) : "Что сейчас лежит в базе?";
   const { data: admin } = await db.from("space_members").select("user_id")
     .eq("space_id", "00000000-0000-0000-0000-000000000001").eq("role", "admin").limit(1).single();
@@ -240,9 +327,11 @@ async function selftest(body: Record<string, unknown>): Promise<unknown> {
   let pieces = 0;
   let firstMs: number | null = null;
   try {
-    const tryEffort = typeof body.effort === "string" && /^[a-z]{0,12}$/.test(body.effort) ? body.effort : null;
-    out.tried_effort = tryEffort;
-    for await (const delta of answer(buildMessages(question, [], found.context), tryEffort)) {
+    const effort = typeof body.effort === "string" && /^[a-z]{0,12}$/.test(body.effort) ? body.effort : undefined;
+    const model = typeof body.model === "string" && /^[\w./-]{1,80}$/.test(body.model) ? body.model : undefined;
+    const trial: Trial | null = effort !== undefined || model !== undefined ? { model, effort } : null;
+    out.tried = trial;
+    for await (const delta of answer(buildMessages(question, [], found.context), trial)) {
       firstMs ??= Date.now() - started;
       pieces += 1;
       text += delta;

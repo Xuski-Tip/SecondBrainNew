@@ -1,19 +1,21 @@
 // Числовые отпечатки смысла (эмбеддинги) для поиска. Если сервис недоступен, возвращает пустые значения:
 // текст всё равно сохраняется и находится поиском по словам.
 //
-// Свой ключ — OPENAI_API_KEY. Если его нет, берётся тот же вход, через который пишутся пересказы записей
-// (LLM_API_KEY и LLM_BASE_URL): текст записей туда уходит и так, новый получатель не появляется.
-const OPENAI_API_KEY = (Deno.env.get("OPENAI_API_KEY") ?? "").trim();
-const LLM_API_KEY = (Deno.env.get("LLM_API_KEY") ?? "").trim();
-const LLM_BASE_URL = (Deno.env.get("LLM_BASE_URL") ?? "").trim().replace(/\/+$/, "");
+// Считает их тот же поставщик, через которого пишутся пересказы записей (LLM_API_KEY и LLM_BASE_URL):
+// текст записей туда уходит и так, новый получатель не появляется. Отдельный вход можно задать
+// секретами EMBED_API_KEY и EMBED_BASE_URL, другую модель — EMBED_MODEL.
+import { fetchRetry } from "./llm.ts";
 
-const KEY = OPENAI_API_KEY || LLM_API_KEY;
-const BASE = OPENAI_API_KEY ? "https://api.openai.com/v1" : LLM_BASE_URL;
-const EMBEDDING_MODEL = "text-embedding-3-small"; // понимает русский
-// Столько чисел хранит база (chunks.embedding). Ответ другой длины не подходит и отбрасывается.
-const DIMENSIONS = 1536;
-const BATCH = 64;
-// У модели предел около 8 тысяч токенов на текст; кусок с запасом короче, но обрезаем на случай длинной строки без пробелов.
+const env = (name: string) => (Deno.env.get(name) ?? "").trim();
+const KEY = env("EMBED_API_KEY") || env("LLM_API_KEY");
+const BASE = (env("EMBED_BASE_URL") || env("LLM_BASE_URL")).replace(/\/+$/, "");
+// Многоязычная модель: русский, узбекский и английский в одном пространстве смыслов.
+const MODEL = env("EMBED_MODEL") || "embed/bge-m3";
+// Столько чисел хранит база (chunks.embedding, миграция 0019). Ответ другой длины не подходит и отбрасывается:
+// сменить модель на другую по размеру можно только вместе с колонкой.
+export const EMBED_DIMENSIONS = 1024;
+const BATCH = 32;
+// Кусок с запасом короче предела модели, но обрезаем на случай длинной строки без пробелов.
 const MAX_INPUT_CHARS = 6_000;
 
 export const embeddingsReady = Boolean(KEY) && /^https:\/\//.test(BASE);
@@ -27,22 +29,29 @@ export async function embed(texts: string[]): Promise<(number[] | null)[]> {
   const out: (number[] | null)[] = [];
   try {
     for (let i = 0; i < texts.length; i += BATCH) {
-      const res = await fetch(`${BASE}/embeddings`, {
+      // Всегда список, даже из одного текста: одиночную строку часть моделей поставщика не принимает.
+      const input = texts.slice(i, i + BATCH).map((text) => text.slice(0, MAX_INPUT_CHARS));
+      const res = await fetchRetry(`${BASE}/embeddings`, () => ({
         method: "POST",
         headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ model: EMBEDDING_MODEL, input: texts.slice(i, i + BATCH).map((text) => text.slice(0, MAX_INPUT_CHARS)) }),
+        body: JSON.stringify({ model: MODEL, input }),
         signal: AbortSignal.timeout(60_000),
-      });
+      }));
       if (!res.ok) {
         await res.body?.cancel();
         if ([400, 401, 403, 404].includes(res.status)) offUntil = Date.now() + 15 * 60_000;
         throw new Error(`embeddings HTTP ${res.status}`);
       }
       const body = await res.json();
-      for (const item of body.data) {
-        if (!Array.isArray(item.embedding) || item.embedding.length !== DIMENSIONS) throw new Error("embeddings of unexpected size");
-        out.push(item.embedding);
+      // Поставщик возвращает отпечатки с номером исходного текста; порядок в ответе не гарантирован.
+      const batch: (number[] | null)[] = input.map(() => null);
+      for (const item of body.data ?? []) {
+        if (!Array.isArray(item.embedding) || item.embedding.length !== EMBED_DIMENSIONS) throw new Error("embeddings of unexpected size");
+        const index = typeof item.index === "number" ? item.index : batch.indexOf(null);
+        if (index >= 0 && index < batch.length) batch[index] = item.embedding;
       }
+      if (batch.some((vector) => vector === null)) throw new Error("embeddings missing for some texts");
+      out.push(...batch);
     }
     return out;
   } catch (err) {
