@@ -312,6 +312,13 @@ async function bench(body: Record<string, unknown>): Promise<unknown> {
 async function selftest(body: Record<string, unknown>): Promise<unknown> {
   if (body.action === "embed_probe") return await embedProbe(body);
   if (body.action === "bench") return await bench(body);
+  // Отпечаток смысла для произвольного текста: по нему в базе видно, насколько далеки от запроса разные записи,
+  // и можно подобрать порог расстояния на живых данных.
+  if (body.action === "embed_query") {
+    const text = typeof body.text === "string" ? body.text.slice(0, MAX_QUESTION_CHARS) : "";
+    const [embedding] = await embed([text]);
+    return { text, embedding };
+  }
   const question = typeof body.question === "string" ? body.question.slice(0, MAX_QUESTION_CHARS) : "Что сейчас лежит в базе?";
   const { data: admin } = await db.from("space_members").select("user_id")
     .eq("space_id", "00000000-0000-0000-0000-000000000001").eq("role", "admin").limit(1).single();

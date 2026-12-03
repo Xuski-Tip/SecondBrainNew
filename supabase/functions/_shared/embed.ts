@@ -14,7 +14,8 @@ const MODEL = env("EMBED_MODEL") || "embed/bge-m3";
 // Столько чисел хранит база (chunks.embedding, миграция 0019). Ответ другой длины не подходит и отбрасывается:
 // сменить модель на другую по размеру можно только вместе с колонкой.
 export const EMBED_DIMENSIONS = 1024;
-const BATCH = 32;
+// Поставщик принимает от 1 до 16 непустых текстов за запрос.
+const BATCH = 16;
 // Кусок с запасом короче предела модели, но обрезаем на случай длинной строки без пробелов.
 const MAX_INPUT_CHARS = 6_000;
 
@@ -30,7 +31,7 @@ export async function embed(texts: string[]): Promise<(number[] | null)[]> {
   try {
     for (let i = 0; i < texts.length; i += BATCH) {
       // Всегда список, даже из одного текста: одиночную строку часть моделей поставщика не принимает.
-      const input = texts.slice(i, i + BATCH).map((text) => text.slice(0, MAX_INPUT_CHARS));
+      const input = texts.slice(i, i + BATCH).map((text) => text.slice(0, MAX_INPUT_CHARS).trim() || "-");
       const res = await fetchRetry(`${BASE}/embeddings`, () => ({
         method: "POST",
         headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
@@ -38,9 +39,10 @@ export async function embed(texts: string[]): Promise<(number[] | null)[]> {
         signal: AbortSignal.timeout(60_000),
       }));
       if (!res.ok) {
-        await res.body?.cancel();
-        if ([400, 401, 403, 404].includes(res.status)) offUntil = Date.now() + 15 * 60_000;
-        throw new Error(`embeddings HTTP ${res.status}`);
+        // Пояснение поставщика нужно, чтобы понять причину отказа; ключа и текста записей в нём нет.
+        const detail = (await res.text().catch(() => "")).replace(/\s+/g, " ").slice(0, 240);
+        if ([401, 403, 404].includes(res.status)) offUntil = Date.now() + 15 * 60_000;
+        throw new Error(`embeddings HTTP ${res.status} for ${input.length} texts, longest ${Math.max(...input.map((t) => t.length))} chars: ${detail}`);
       }
       const body = await res.json();
       // Поставщик возвращает отпечатки с номером исходного текста; порядок в ответе не гарантирован.
