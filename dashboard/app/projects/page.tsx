@@ -14,13 +14,14 @@ export default function ProjectsPage() {
     <>
       <h1>Проекты</h1>
       <p className="lead">
-        Проект определяется по адресу git-репозитория, а если его нет — по имени папки, в которой шла работа.
+        Проект — это папка с git-репозиторием, в которой шла работа. Сессии из других папок и чаты без папки
+        проектом не считаются: они лежат в <Link href="/records">записях</Link> и на карте собраны у звезды «Без проекта».
       </p>
       {error && <p className="error">{error}</p>}
       {loading && <p className="muted">Загружаю проекты…</p>}
       {data && (
         <ul className="rows">
-          {data.length === 0 && <li className="empty">Проектов пока нет: они появятся вместе с первыми записями сессий.</li>}
+          {data.length === 0 && <li className="empty">Проектов пока нет: они появятся, когда кто-то поработает с агентом в папке с git-репозиторием.</li>}
           {data.map((project) => (
             <li key={project.key}>
               <Link href={`/projects/${encodeURIComponent(project.name)}`} className="rowlink">
