@@ -283,7 +283,13 @@ details > summary { cursor: pointer; color: var(--accent); font-size: 0.875rem; 
 
 /* --- Граф --- */
 .graph-wrap { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 16px; align-items: start; }
-.graph-canvas { width: 100%; height: 620px; background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; touch-action: none; cursor: grab; display: block; }
+/* Космос рисует свой фон сам; здесь только рамка и размер. */
+.cosmos { position: relative; }
+.graph-canvas { width: 100%; height: clamp(460px, 70vh, 760px); background: #05060b; border: 1px solid var(--rule); border-radius: 12px; touch-action: none; cursor: grab; display: block; }
+.graph-canvas:active { cursor: grabbing; }
+.cosmos-reset { position: absolute; top: 12px; right: 12px; font-size: 0.8125rem; padding: 5px 12px; border-radius: 999px; background: color-mix(in srgb, var(--surface) 80%, transparent); }
+.legend .star-dot { border-radius: 50%; background: #fff6dc; box-shadow: 0 0 6px 2px rgba(255, 246, 220, 0.55); }
+.legend .dash { display: inline-block; width: 16px; margin-right: 6px; border-top: 1px dashed var(--accent); vertical-align: middle; }
 @media (max-width: 980px) { .graph-wrap { grid-template-columns: 1fr; } .graph-canvas { height: 460px; } }
 
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
