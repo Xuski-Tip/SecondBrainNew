@@ -106,7 +106,9 @@ export function buildCosmos(data: GraphData): Cosmos {
   }
 
   // Звёзды раскладываются по спирали, как в галактике: шаг такой, чтобы соседние системы не налезали друг на друга.
-  const gap = Math.max(60, ...stars.map((star) => star.system)) * 1.3 + 30;
+  // Шаг считается от самой большой системы, без запаса сверх нужного: при двух-трёх маленьких системах
+  // лишний простор превращал карту в пару точек посреди пустоты.
+  const gap = Math.max(...stars.map((star) => star.system), 30) * 1.2 + 12;
   stars.forEach((star, i) => {
     // Сдвиг под корнем отодвигает первое кольцо спирали от центральной звезды: без него две самые большие системы соприкасались.
     const radius = gap * Math.sqrt(i + 1.2) * 1.15;
@@ -114,7 +116,7 @@ export function buildCosmos(data: GraphData): Cosmos {
     // Первая звезда стоит ровно в центре: на неё смотрит камера при общем виде.
     star.pos = i === 0 ? [0, 0, 0] : [Math.cos(angle) * radius, (hash(`height:${star.id}`) - 0.5) * gap * 0.7, Math.sin(angle) * radius];
   });
-  const extent = Math.max(120, ...stars.map((star) => Math.hypot(...star.pos) + star.system));
+  const extent = Math.max(40, ...stars.map((star) => Math.hypot(...star.pos) + star.system));
 
   // Связи между планетами: общие ключевые слова из карточек записей.
   const users = new Map<string, string[]>();
@@ -174,7 +176,7 @@ export function project(point: Vec, camera: Camera, width: number, height: numbe
 }
 
 // Вид, в который помещается вся карта.
-export const overview = (extent: number): Camera => ({ target: [0, 0, 0], yaw: 0.6, pitch: 0.5, distance: extent * 1.5 + 60 });
+export const overview = (extent: number): Camera => ({ target: [0, 0, 0], yaw: 0.6, pitch: 0.5, distance: extent * 1.45 + 30 });
 
 // Вид на одну систему: звезда в центре, орбиты целиком в кадре.
 export const closeUp = (star: Star, camera: Camera): Camera => ({ ...camera, target: star.pos, distance: star.system * 2.2 + 50 });
