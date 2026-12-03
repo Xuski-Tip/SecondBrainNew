@@ -42,7 +42,8 @@ export type Planet = {
 };
 
 export type Link = { id: string; words: string[] };
-export type Cosmos = { stars: Star[]; planets: Planet[]; links: Map<string, Link[]>; extent: number };
+// center и extent — середина карты и радиус шара вокруг неё, в который помещаются все системы.
+export type Cosmos = { stars: Star[]; planets: Planet[]; links: Map<string, Link[]>; center: Vec; extent: number };
 
 export const NO_PROJECT = "Без проекта";
 const RINGS = 9;
@@ -116,7 +117,12 @@ export function buildCosmos(data: GraphData): Cosmos {
     // Первая звезда стоит ровно в центре: на неё смотрит камера при общем виде.
     star.pos = i === 0 ? [0, 0, 0] : [Math.cos(angle) * radius, (hash(`height:${star.id}`) - 0.5) * gap * 0.7, Math.sin(angle) * radius];
   });
-  const extent = Math.max(40, ...stars.map((star) => Math.hypot(...star.pos) + star.system));
+  // Середина считается по самим звёздам, а не от первой из них: при двух-трёх системах карта иначе
+  // занимала бы один угол кадра.
+  const count = Math.max(1, stars.length);
+  const center = [0, 1, 2].map((axis) => stars.reduce((sum, star) => sum + star.pos[axis], 0) / count) as Vec;
+  const extent = Math.max(40, ...stars.map((star) =>
+    Math.hypot(star.pos[0] - center[0], star.pos[1] - center[1], star.pos[2] - center[2]) + star.system));
 
   // Связи между планетами: общие ключевые слова из карточек записей.
   const users = new Map<string, string[]>();
@@ -138,7 +144,7 @@ export function buildCosmos(data: GraphData): Cosmos {
     links.set(id, [...others].map(([other, words]) => ({ id: other, words }))
       .sort((a, b) => b.words.length - a.words.length || a.id.localeCompare(b.id)).slice(0, MAX_LINKS));
   }
-  return { stars, planets, links, extent };
+  return { stars, planets, links, center, extent };
 }
 
 // Точка на орбите системы: круг радиуса orbit в наклонённой плоскости звезды.
@@ -176,7 +182,8 @@ export function project(point: Vec, camera: Camera, width: number, height: numbe
 }
 
 // Вид, в который помещается вся карта.
-export const overview = (extent: number): Camera => ({ target: [0, 0, 0], yaw: 0.6, pitch: 0.5, distance: extent * 1.45 + 30 });
+export const overview = (cosmos: Pick<Cosmos, "center" | "extent">): Camera =>
+  ({ target: cosmos.center, yaw: 0.6, pitch: 0.5, distance: cosmos.extent * 1.45 + 30 });
 
 // Вид на одну систему: звезда в центре, орбиты целиком в кадре.
 export const closeUp = (star: Star, camera: Camera): Camera => ({ ...camera, target: star.pos, distance: star.system * 2.2 + 50 });

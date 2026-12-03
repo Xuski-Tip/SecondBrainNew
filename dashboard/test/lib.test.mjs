@@ -337,12 +337,26 @@ describe("космическая карта", () => {
   });
 
   it("центр вида попадает в центр экрана, а то, что позади камеры, не рисуется", () => {
-    const camera = overview(cosmos.extent);
-    const centre = project([0, 0, 0], camera, 800, 600);
+    const camera = overview(cosmos);
+    const centre = project(cosmos.center, camera, 800, 600);
     assert.deepEqual([Math.round(centre.x), Math.round(centre.y)], [400, 300]);
-    assert.equal(project([0, 0, 0], { ...camera, distance: 0 }, 800, 600), null);
-    const closer = project([0, 0, 0], { ...camera, distance: camera.distance / 2 }, 800, 600);
+    assert.equal(project(cosmos.center, { ...camera, distance: 0 }, 800, 600), null);
+    const closer = project(cosmos.center, { ...camera, distance: camera.distance / 2 }, 800, 600);
     assert.ok(closer.scale > centre.scale);
+  });
+
+  it("общий вид вмещает все системы, даже когда их две", () => {
+    const pair = buildCosmos({ projects: [{ id: "a", name: "Сайт" }], records: [
+      { id: "a0", title: "x", source: "codex", project_id: "a", at: "2026-11-20T10:00:00Z", keywords: [] },
+      { id: "n0", title: "y", source: "manual", project_id: null, at: "2026-11-21T10:00:00Z", keywords: [] },
+    ] });
+    // Середина лежит между двумя звёздами, а не на первой из них.
+    assert.ok(Math.hypot(...pair.center) > 1);
+    for (const star of pair.stars) {
+      assert.ok(Math.hypot(star.pos[0] - pair.center[0], star.pos[1] - pair.center[1], star.pos[2] - pair.center[2]) + star.system <= pair.extent + 1e-9);
+      const at = project(star.pos, overview(pair), 800, 600);
+      assert.ok(at && at.x > 0 && at.x < 800 && at.y > 0 && at.y < 600, star.label);
+    }
   });
 
   it("цвет звезды постоянен, у записей без проекта он свой", () => {
