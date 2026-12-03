@@ -466,20 +466,22 @@ describe("ассистент: что уходит модели", () => {
 });
 
 describe("что считается проектом", () => {
-  it("репозиторий — проект, ключ приводится к одному виду", () => {
+  it("папка с репозиторием — проект, ключ приводится к одному виду", () => {
     assert.deepEqual(realProject("GitHub.com/Acme/Shop ", "Shop"), { key: "github.com/acme/shop", name: "Shop" });
     assert.deepEqual(realProject("gitlab.com/acme/site", null), { key: "gitlab.com/acme/site", name: "gitlab.com/acme/site" });
   });
 
-  it("папка без репозитория, чат без папки и пустой ключ — не проект", () => {
-    for (const key of ["local/lenovo", "local/claude", "local/scratch-2026-11-30-f46010", "LOCAL/Папка", "local/без-проекта", "", "  ", null]) {
-      assert.equal(realProject(key, "Что-то"), null, String(key));
-    }
+  it("папка без репозитория — тоже проект: у тех, кто не программирует, репозитория не бывает", () => {
+    assert.deepEqual(realProject("local/claude", "Claude"), { key: "local/claude", name: "Claude" });
+    assert.deepEqual(realProject("LOCAL/Маркетинг", " Маркетинг "), { key: "local/маркетинг", name: "Маркетинг" });
+    assert.deepEqual(realProject("local/отчёты", null), { key: "local/отчёты", name: "отчёты" });
+    // Папка, которую человек сам назвал похоже на служебное имя, остаётся проектом.
+    assert.ok(realProject("local/scratch-pad", "scratch-pad"));
   });
 
-  it("уже лежащие записи приводятся к тому же правилу миграцией", () => {
-    const sql = fs.readFileSync(new URL("../migrations/0020_real_projects.sql", import.meta.url), "utf8");
-    assert.match(sql, /set project_id = null[\s\S]*like 'local\/%'/);
-    assert.match(sql, /delete from public\.projects p where p\.key like 'local\/%'/);
+  it("чат без папки и пустой ключ — не проект", () => {
+    for (const key of ["local/scratch-2026-11-30-f46010", "LOCAL/Scratch-2026-12-01-61CDC8", "local/без-проекта", "local/", "", "  ", null]) {
+      assert.equal(realProject(key, "Что-то"), null, String(key));
+    }
   });
 });

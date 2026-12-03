@@ -149,7 +149,7 @@ Deno.serve(async (req: Request) => {
     const externalId = text(body, "external_id", 200, true)!;
     const title = maskSecrets(text(body, "title", 500, true)!);
     const content = maskSecrets(text(body, "content", MAX_CONTENT_CHARS, true)!);
-    // Папка без репозитория проектом не считается: такая сессия сохраняется без проекта.
+    // Проект — папка, в которой шла работа. Чат без папки сохраняется без проекта.
     const project = realProject(text(body, "project_key", 300, false), text(body, "project_name", 200, false));
     const metadata: Record<string, string> = {};
     for (const key of ["machine", "branch"]) {
