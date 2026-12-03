@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { firstOpen, isAdminOnly, TABS, tabOf } from "../lib/access.ts";
 import { answerBlocks, parseChatId, parseEvents } from "../lib/assist.ts";
 import { isClaudeHost, returnHost } from "../lib/connector.ts";
+import { NO_PROJECT, buildCosmos, hash, overview, planetPosition, project, randomSeries, starColor } from "../lib/cosmos.ts";
 import { agentText, agentTone, desktopInvoke, syncMessage } from "../lib/desktop.ts";
 import { downloadName, formatSize, kindLabel, previewType, searchLabel } from "../lib/files.ts";
 import { ago, plural, sourceColor, sourceLabel } from "../lib/format.ts";
@@ -271,5 +272,92 @@ describe("ответ ассистента на странице", () => {
   it("идентификатор диалога из адреса — только настоящий", () => {
     assert.equal(parseChatId("3F2504E0-4F89-11D3-9A0C-0305E82C3301"), "3f2504e0-4f89-11d3-9a0c-0305e82c3301");
     for (const bad of [null, "", "1", "3f2504e0-4f89-11d3-9a0c-0305e82c3301' or 1=1", "../admin"]) assert.equal(parseChatId(bad), null, String(bad));
+  });
+});
+
+describe("космическая карта", () => {
+  const data = {
+    projects: [{ id: "a", name: "Сайт" }, { id: "b", name: "Приложение" }, { id: "c", name: "Пустой" }],
+    records: [
+      ...Array.from({ length: 14 }, (_, i) => ({ id: `a${i}`, title: `Запись ${i}`, source: "claude_code", project_id: "a", at: `2026-11-${String(10 + i)}T10:00:00Z`, keywords: ["Сайт", i < 2 ? "оплата" : `тема${i}`] })),
+      { id: "b0", title: "Экран входа", source: "codex", project_id: "b", at: "2026-11-20T10:00:00Z", keywords: ["оплата", " Оплата "] },
+      { id: "n0", title: "Без проекта", source: "manual", project_id: null, at: "2026-11-21T10:00:00Z", keywords: [] },
+      { id: "x0", title: "Проект удалён", source: "manual", project_id: "zzz", at: "2026-11-22T10:00:00Z", keywords: [] },
+    ],
+  };
+  const cosmos = buildCosmos(data);
+
+  it("проекты становятся звёздами, записи — планетами; пустой проект звезды не даёт", () => {
+    assert.deepEqual(cosmos.stars.map((star) => [star.label, star.count]), [["Сайт", 14], ["Приложение", 1], [NO_PROJECT, 2]]);
+    assert.equal(cosmos.planets.length, data.records.length);
+    assert.equal(cosmos.stars[0].pos.every((value) => value === 0), true, "самый большой проект стоит в центре");
+  });
+
+  it("карта не перетасовывается: те же данные дают ту же сцену", () => {
+    assert.deepEqual(buildCosmos(data).stars, cosmos.stars);
+    assert.deepEqual(buildCosmos({ ...data, records: [...data.records].reverse() }).planets.map((p) => [p.id, p.orbit, p.phase]).sort(),
+      cosmos.planets.map((p) => [p.id, p.orbit, p.phase]).sort());
+  });
+
+  it("планета всегда на своей орбите, а дальние идут медленнее", () => {
+    for (const planet of cosmos.planets) {
+      const star = cosmos.stars[planet.star];
+      for (const seconds of [0, 17, 400]) {
+        const at = planetPosition(planet, star, seconds);
+        const distance = Math.hypot(at[0] - star.pos[0], at[1] - star.pos[1], at[2] - star.pos[2]);
+        assert.ok(Math.abs(distance - planet.orbit) < 1e-6, planet.id);
+      }
+    }
+    const [near, far] = [cosmos.stars[0].orbits[0], cosmos.stars[0].orbits.at(-1)];
+    const speed = (orbit) => cosmos.planets.find((p) => p.star === 0 && p.orbit === orbit).speed;
+    assert.ok(speed(near) > speed(far));
+  });
+
+  it("планеты одной орбиты не слипаются в одну точку", () => {
+    const sameRing = cosmos.planets.filter((p) => p.star === 0 && p.orbit === cosmos.stars[0].orbits[0]);
+    assert.equal(sameRing.length, 2);
+    assert.ok(Math.abs(sameRing[0].phase - sameRing[1].phase) > 1);
+  });
+
+  it("системы не налезают друг на друга", () => {
+    for (let i = 0; i < cosmos.stars.length; i += 1) {
+      for (let j = i + 1; j < cosmos.stars.length; j += 1) {
+        const [a, b] = [cosmos.stars[i], cosmos.stars[j]];
+        assert.ok(Math.hypot(a.pos[0] - b.pos[0], a.pos[2] - b.pos[2]) > a.system + b.system, `${a.label} и ${b.label}`);
+      }
+    }
+  });
+
+  it("общие ключевые слова связывают планеты, слишком частое слово — нет", () => {
+    const names = (id) => (cosmos.links.get(id) ?? []).map((link) => link.id).sort();
+    assert.deepEqual(names("r:b0"), ["r:a0", "r:a1"]);
+    assert.deepEqual(cosmos.links.get("r:b0")[0].words, ["оплата"]);
+    // «сайт» стоит у 14 записей из 17: по нему связалось бы всё со всем.
+    assert.equal(names("r:a5").length, 0);
+  });
+
+  it("центр вида попадает в центр экрана, а то, что позади камеры, не рисуется", () => {
+    const camera = overview(cosmos.extent);
+    const centre = project([0, 0, 0], camera, 800, 600);
+    assert.deepEqual([Math.round(centre.x), Math.round(centre.y)], [400, 300]);
+    assert.equal(project([0, 0, 0], { ...camera, distance: 0 }, 800, 600), null);
+    const closer = project([0, 0, 0], { ...camera, distance: camera.distance / 2 }, 800, 600);
+    assert.ok(closer.scale > centre.scale);
+  });
+
+  it("цвет звезды постоянен, у записей без проекта он свой", () => {
+    assert.match(starColor(cosmos.stars[0]), /^#[0-9a-f]{6}$/);
+    assert.equal(starColor(cosmos.stars[0]), starColor(buildCosmos(data).stars[0]));
+    assert.equal(starColor(cosmos.stars[2]), "#9aa0b4");
+    assert.ok(hash("a") !== hash("b") && hash("a") === hash("a") && hash("a") >= 0 && hash("a") < 1);
+    const [first, second] = [randomSeries(7), randomSeries(7)];
+    const values = Array.from({ length: 2000 }, () => first());
+    assert.deepEqual(values.slice(0, 5), Array.from({ length: 5 }, () => second()), "ряд повторяется при том же начале");
+    assert.ok(values.every((value) => value >= 0 && value < 1));
+    // Ряд ложится ровно: в каждой четверти отрезка примерно четверть значений.
+    for (let quarter = 0; quarter < 4; quarter += 1) {
+      const share = values.filter((value) => Math.floor(value * 4) === quarter).length / values.length;
+      assert.ok(share > 0.2 && share < 0.3, `четверть ${quarter}: ${share}`);
+    }
   });
 });

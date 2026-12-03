@@ -1,6 +1,7 @@
 "use client";
 
-import Graph, { type GraphData } from "@/components/Graph";
+import Cosmos from "@/components/Cosmos";
+import type { GraphData } from "@/lib/cosmos";
 import { plural } from "@/lib/format";
 import { supabase } from "@/lib/supabase";
 import { unwrap, useLoad } from "@/lib/useLoad";
@@ -13,19 +14,19 @@ export default function GraphPage() {
     <>
       <h1>Граф</h1>
       <p className="lead">
-        Записи собраны вокруг своих проектов. Ключевые слова из карточек связывают записи между собой,
-        в том числе из разных проектов.
+        База как космос: каждый проект — звезда, каждая запись — планета на орбите вокруг своего проекта.
+        Общие ключевые слова соединяют планеты, в том числе из разных систем.
       </p>
       {error && <p className="error">{error}</p>}
-      {loading && <p className="muted">Строю граф…</p>}
-      {data && data.records.length === 0 && <p className="muted">Граф появится вместе с первыми записями.</p>}
+      {loading && <p className="muted">Собираю карту…</p>}
+      {data && data.records.length === 0 && <p className="muted">Карта появится вместе с первыми записями.</p>}
       {data && data.records.length > 0 && (
         <>
           <p className="muted small">
-            На графе {plural(data.records.length, "последняя запись", "последние записи", "последних записей")} и{" "}
+            На карте {plural(data.records.length, "последняя запись", "последние записи", "последних записей")} и{" "}
             {plural(data.projects.length, "проект", "проекта", "проектов")}.
           </p>
-          <Graph data={data} />
+          <Cosmos data={data} />
         </>
       )}
     </>
